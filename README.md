@@ -9,17 +9,18 @@ Also, this package makes setting up caching of database queries a breeze using a
 
 Basically, this package abstracts the need for a cache or a set of data sources (e.g. PosgreSQL DB, MongoDB, Redis, a JSON file on disk, REST API) into a chain of query-handlers in a fault-tolerant way.
 
-- One handler for a cache (Redis - could be read-only)
-- One handler for the main database (PosgreSQL - could be write-only or read-write)
-- One handler for a REST API service (Paystack Bank API - could also be read-only / only GET requests)
-- One handler for a text file on disk (JSON text file for country names and country codes - could be read/write)
-- One handler for a custom materialized view database (MongoDB - read-only obviously)
+- One handler for a cache (Redis / Valkey - could be read-only)
+- One handler for the main database (PosgreSQL / MySQL - could be write-only or read-write)
+- One handler for a REST API service (Paystack Bank API / Discord API - could also be read-only / only GET requests)
+- One handler for a custom materialized view database (MongoDB / CouchDB - strictly read-only obviously)
 
 And all these query-handlers can be put into a chain (i.e. using the chain-of-responsibility pattern) to process data query/mutation requests in the shape of DB queries or REST API requests all behind a single common data repository public interface.
 
 Best of all you can use 2 cache handlers (one for DB queries and another one for Retry Idempotence/REST API requests) in the same chain of handlers behind a single abstraction.
 
 Lastly, you can also swap handlers in and out of the chain of handlers at runtime.
+
+<img width="1586" height="1560" alt="Groquel Datastorage Architecture" src="https://github.com/user-attachments/assets/c1afc318-dd4e-4b33-8efd-704cd6f14bae" />
 
 ## Usage
 
