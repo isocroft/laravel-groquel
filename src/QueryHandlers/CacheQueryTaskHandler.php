@@ -13,6 +13,22 @@ use Illuminate\Support\Facades\Redis;
 
 final class CacheQueryTaskHandler extends StorageQueryTaskHandler {
   /**
+   *
+   *
+   */
+  public function __construct (string $customMessage = "") {
+      parent::__construct($customMessage);
+      /* 
+          @HINT: 
+          
+          We don't want a failed cache write (upon finalizing processing) to 
+          stop a data source read (down the chain) from returning because of 
+          the failed write error.
+      */
+      $this->$keepResultOnFinalizeError = true;
+  }
+
+  /**
     * @param string $queryKey
     * @return boolean
     */
@@ -81,7 +97,7 @@ final class CacheQueryTaskHandler extends StorageQueryTaskHandler {
     $canProceedWithProcessing = false;
     $isSQLDatabaseQueryTask = false;
 
-    /* @HINT: $sql = "select * from users|users" */
+    /* @HINT: $sql = "select * from tbl_users|tbl_users" */
     $sql = $queryTask->getQuerySqlString();
 
     if ($sql !== "|" and strpos(strtolower($sql), "select") === false) {
@@ -114,7 +130,7 @@ final class CacheQueryTaskHandler extends StorageQueryTaskHandler {
       return;
     }
 
-    /* @HINT: $queryHash = "19a1f14efc0f221d30afcb1e1344bebd|users" */
+    /* @HINT: $queryHash = "19a1f14efc0f221d30afcb1e1344bebd|tbl_users" */
     $queryHash = md5(substr($sql, 0, strpos($sql, "|"))). "|" .$queryTask->getQueryBuilderTableName();
     $ttl = QueryConfig::get("groquel.handler.cache.ttl", 2300); // @HINT: integer value
     $isCacheMiss = !$this->canQuery($queryHash);
@@ -126,12 +142,12 @@ final class CacheQueryTaskHandler extends StorageQueryTaskHandler {
 
   /**
     * @param EloquentQueryBuilderTask $queryTask
-    * @param Exception $error
+    * @param Throwable $error
     * @throws Exception
     *
     * @return void
     */
-  protected function finalizeProcessingWithError(EloquentQueryBuilderTask $queryTask, Exception $error): void {
+  protected function finalizeProcessingWithError(EloquentQueryBuilderTask $queryTask, Throwable $error): void {
     $queryKey = $queryTask->getQueryKey();
     throw new Exception("Cache query task='".$queryKey."' failed; reason: ('".$error->getMessage()."')");
   }
