@@ -1,4 +1,5 @@
 <?php
+
 namespace Groquel\Laravel\QueryHandlers;
 
 use \Exception as Exception;
@@ -6,8 +7,6 @@ use \Exception as Exception;
 use Groquel\Laravel\QueryHandlers\Contracts\StorageQueryTask;
 use Groquel\Laravel\QueryHandlers\StorageQueryTaskHandler;
 use Groquel\Laravel\QueryHandlerTasks\EloquentQueryBuilderTask;
-
-use Illuminate\Support\Facades\DB;
 
 final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler {
   /**
@@ -22,6 +21,12 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler {
   public function __construct(string $skipHandlerErrorMessage, $pdoInstance = null) {
     parent::__construct($skipHandlerErrorMessage);
     $this->pdo = is_null($pdoInstance) ? DB::connection()->getPdo() : $pdoInstance;
+    /* 
+        @HINT: 
+          
+        Don't care; propagate error when finalize processing fails.
+    */
+    $this->$keepResultOnFinalizeError = false;
   }
 
   /**
