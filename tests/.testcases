@@ -1,0 +1,12 @@
+Test	                                        Expected result
+Query Builder with get trigger	              Returns query results
+Query Builder with first trigger	            Returns one record
+Query Builder with count trigger	            Returns count
+Closure returning an array	                  Returns array
+Closure returning null	                      Returns null
+Closure with callback arguments	              Receives correct arguments
+Invalid trigger	                              Throws BadMethodCallException
+Identical query and bindings	                Identical cache hash
+Different query bindings	                    Different cache hash
+Anonymous closure without key	                Throws LogicException
+Closure with explicit key	                    Does not generate cache hash
