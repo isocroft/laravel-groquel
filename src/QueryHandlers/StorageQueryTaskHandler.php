@@ -76,13 +76,13 @@ abstract class StorageQueryTaskHandler
     }
 
     /**
+     * Returns the next handler in the chain.
      *
-     *
-     *
-     *
+     * @internal only for use within the Groquel\Laravel\ root namespace.
+     * @return StorageQueryTaskHandler|null
      */
-    final public function getNextHandler () {
-        
+    final public function getNextHandler(): ?StorageQueryTaskHandler {
+        return $this->nextHandler;
     }
 
     /**
@@ -127,7 +127,9 @@ abstract class StorageQueryTaskHandler
      * @param StorageQueryTaskHandler $handler
      * @return void
      */
-    final public function setNextHandler($handler): void {
+    final public function setNextHandler(
+        ?StorageQueryTaskHandler $handler
+    ): void {
       if ($handler === $this) {
         throw new RuntimeException(
             "Cannot set next handler as a handler cannot be its own next handler"
