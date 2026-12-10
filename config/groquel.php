@@ -5,6 +5,9 @@ return [
       "cache" => [
         "ttl" => 2300
       ]
+    ],
+    "tasks" => [
+      "idempotencyKeysTableName" => ""
     ]
 ];
 
