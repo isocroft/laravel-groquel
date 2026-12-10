@@ -1,214 +1,474 @@
+
 <?php
 
 namespace Groquel\Laravel\QueryHandlers;
 
-use \Exception as Exception;
+use \ErrorException;
+use \RuntimeException;
+use \Throwable;
 
 use Groquel\Laravel\QueryHandlers\Contracts\StorageQueryTask;
 
-/* @INFO: This abstract class implements the Chain-of-Responsibility design pattern */
+/**
+ * @NOTE: This base class brings together all common query-handler logic.
+ *
+ * @INFO:
+ * Implements the Chain of Responsibility design pattern
+ * for storage query tasks.
+ */
+abstract class StorageQueryTaskHandler
+{
+    /**
+     * Default skip-handler signal.
+     *
+     * @var string
+     */
+    private const DEFAULT_SKIP_HANDLER_MESSAGE =
+        "StorageQueryTaskHandler: skip handler processing";
 
-abstract class StorageQueryTaskHandler {
-  /**
-   * @var string $message
-   */
-  private $message;
+    /**
+     * Skip-handler error message.
+     *
+     * @var string
+     */
+    private string $message;
 
-  /**
-   * @var StorageQueryTaskHandler|null $nextHandler
-   */
-  private $nextHandler;
+    /**
+     * Next handler in the chain.
+     *
+     * @var StorageQueryTaskHandler|null
+     */
+    private ?StorageQueryTaskHandler $nextHandler = null;
 
-  /**
-   * @param string $skipHandlerErrorMessage
-   */
-  public function __construct(string $skipHandlerErrorMessage = "") {
-    $this->message = $skipHandlerErrorMessage;
-    $this->nextHandler = NULL;
-  }
+    /**
+     * Controls whether a successful result is retained
+     * when finalizeProcessing() throws.
+     *
+     * false: Discard the result and propagate the error.
+     * true:  Preserve the result and record the error.
+     *
+     * @var bool
+     */
+    protected bool $keepResultOnFinalizeError = false;
 
-  /**
-   * @return void
-   */
-  public function __destruct() {
-    $this->unsetNextHandler();
-    $this->message = NULL;
-  }
+    /**
+     * @param string $skipHandlerErrorMessage
+     */
+    public function __construct(
+        string $skipHandlerErrorMessage = ""
+    ) {
+        $this->message = $skipHandlerErrorMessage
+            ?: self::DEFAULT_SKIP_HANDLER_MESSAGE;
 
-  /**
-   * @param StorageQueryTaskHandler $handler
-   * @return void
-   */
-  final public function setNextHandler(StorageQueryTaskHandler $handler): void {
-    $this->nextHandler = $handler;
-  }
-
-  /**
-   * @return void
-   */
-  final public function unsetNextHandler(): void {
-    if ($this->nextHandler !== NULL) {
-      $this->nextHandler->unsetNextHandler();
-      $this->nextHandler = NULL;
+        $this->nextHandler = null;
     }
-  }
 
-  /**
-    * @param StorageQueryTask $queryTask
-    * @throws Exception
-    *
-    * @return string|array|object
-    */
-  protected abstract function beginProcessing(StorageQueryTask $queryTask): string|array|object;
+    /**
+     * Detaches the remaining handler chain.
+     *
+     * @return void
+     */
+    final public function unsetNextHandler(): void
+    {
+        $visited = new \SplObjectStorage();
 
-  /**
-    * @param StorageQueryTask $queryTask
-    * @throws Exception
-    *
-    * @return void
-    */
-  protected abstract function finalizeProcessing(StorageQueryTask $queryTask, $result): void;
-
-  /**
-    * @param StorageQueryTask $queryTask
-    * @param Exception $error
-    * @throws Exception
-    *
-    * @return void
-    */
-  protected abstract function finalizeProcessingWithError(StorageQueryTask $queryTask, Exception $error): void;
-
-  /**
-    * @param StorageQueryTask $queryTask
-    * @throws Exception
-    *
-    * @return string|array|object
-    */
-  protected abstract function alternateProcessing(StorageQueryTask $queryTask): string|array|object;
-
-  /**
-   * @param Exception|null $error
-   * @throws Exception
-   *
-   * @return void
-   */
-  final public function skipHandlerProcessing(Exception $error = null): void {
-    if ($this->nextHandler === NULL) {
-      if ($error !== NULL) {
-        throw $error;
-      } else {
-        throw new Exception("Cannot skip; next handler after this handler: '".get_called_class()."' is NULL");
-      }
+        $this->detachNextHandlers($visited);
     }
-    throw new Exception($this->message);
-  }
 
-  /**
-   * @param string $message
-   * @throws Exception
-   */
-  public function skipHandlerProcessingWithCustomMessage(string $message): void {
-    throw new Exception($message);
-  }
+    /**
+     *
+     *
+     *
+     *
+     */
+    final public function getNextHandler () {
+        
+    }
 
-  /**
-   * @param StorageQueryTask $queryTask
-   *
-   * @return StorageQueryTask
-   */
-  protected function migrateQueryTask(StorageQueryTask $queryTask): StorageQueryTask {
-    return $queryTask;
-  }
-
-  /**
-   * @param StorageQueryTask $queryTask
-   * @throws Exception
-   *
-   * @return mixed
-   */
-  final public function handle(StorageQueryTask $queryTask) {
-    $result = null;
-    $processingError = null;
-    $noResult = true;
-    $hasError = false;
-
-    /* @HINT:
-    
-        Using the template method pattern to ensure each handler 
-        > doesn't forget to call the next handler in the chain.
-    */
-    try {
-      /* @NOTE:
-      
-         that the manager for the storage query task handler
-        > sets up each handler to have a reference to the next handler
-        > in the chain of handlers.
-      */
-      try {
-        $result = $this->beginProcessing(
-          $this->migrateQueryTask($queryTask)
-        );
-        $noResult = false;
-        return $result;
-      } catch (Exception $error) {
-        /* @HINT:
-
-           If `->skipHandlerProcessing(..)` is called,
-           > then call the next handler in the chain.
-        */
-        if ($error->getMessage() === $this->message
-          && $this->nextHandler !== null) {
-            $result = $this->nextHandler->handle($queryTask);
-            $noResult = false;
-            return $result;
-        } else {
-            $hasError = true;
-            $processingError = $error;
-            throw $error;
+    /**
+     * Safely detaches handlers without recursively visiting
+     * the same handler more than once.
+     *
+     * @param \SplObjectStorage $visited
+     * @return void
+     */
+    private function detachNextHandlers(
+        \SplObjectStorage $visited
+    ): void {
+        if ($visited->contains($this)) {
+            return;
         }
-      } finally {
+
+        $visited->attach($this);
+
+        $nextHandler = $this->nextHandler;
+
+        $this->nextHandler = null;
+
+        if ($nextHandler !== null) {
+            $nextHandler->detachNextHandlers($visited);
+        }
+    }
+
+    /**
+     * Destructor.
+     *
+     * @return void
+     */
+    public function __destruct()
+    {
+        $this->unsetNextHandler();
+        $this->message = "";
+    }
+
+    /**
+     * Registers the next handler.
+     *
+     * @param StorageQueryTaskHandler $handler
+     * @return void
+     */
+    final public function setNextHandler($handler): void {
+      if ($handler === $this) {
+        throw new RuntimeException(
+            "Cannot set next handler as a handler cannot be its own next handler"
+        );
+      }
+
+      if ($handler instanceof StorageQueryTaskHandler) {
+        $this->nextHandler = $handler;
+        return;
+      }
+
+      throw new RuntimeException(
+        "Cannot set next handler as object provided is not a handler"
+      );
+    }
+
+    /**
+     * Processes the query task.
+     *
+     * @throws RuntimeException
+     *
+     * @param StorageQueryTask $queryTask
+     * @return mixed
+     */
+    abstract protected function beginProcessing(
+        StorageQueryTask $queryTask
+    ): mixed;
+
+    /**
+     * Finalizes a successful processing operation.
+     *
+     * @throws RuntimeException
+     *
+     * @param StorageQueryTask $queryTask
+     * @param mixed $result
+     * @return void
+     */
+    abstract protected function finalizeProcessing(
+        StorageQueryTask $queryTask,
+        mixed $result
+    ): void;
+
+    /**
+     * Finalizes a failed processing operation.
+     *
+     * @param StorageQueryTask $queryTask
+     * @param Throwable $error
+     * @return void
+     */
+    abstract protected function finalizeProcessingWithError(
+        StorageQueryTask $queryTask,
+        Throwable $error
+    ): void;
+
+    /**
+     * Performs an alternative processing operation.
+     *
+     * @throws RuntimeException
+     *
+     * @param StorageQueryTask $queryTask
+     * @return mixed
+     */
+    abstract protected function alternateProcessing(
+        StorageQueryTask $queryTask
+    ): mixed;
+
+    /**
+     * Signals that this handler should be skipped.
+     *
+     * If there is no next handler, the supplied error is
+     * propagated. Otherwise, a skip signal is thrown.
+     *
+     * @param Throwable|null $error
+     * @throws Throwable
+     * @return void
+     */
+    final protected function skipHandlerProcessing(
+        ?Throwable $error = null
+    ): void {
+        if ($this->nextHandler === null) {
+            throw $error ?? new RuntimeException($this->message);
+        }
+
+        throw new RuntimeException($this->message);
+    }
+
+    /**
+     * Signals that this handler should be skipped using
+     * a custom message.
+     *
+     * @param string $message
+     * @throws RuntimeException
+     * @return void
+     */
+    protected function skipHandlerProcessingWithCustomMessage(
+        string $message
+    ): void {
+        throw new RuntimeException($message);
+    }
+
+    /**
+     * Migrates or transforms a query task before processing.
+     *
+     * Subclasses can override this method.
+     *
+     * @param StorageQueryTask $queryTask
+     * @return StorageQueryTask
+     */
+    protected function migrateQueryTask(
+        StorageQueryTask $queryTask
+    ): StorageQueryTask {
+        return $queryTask;
+    }
+
+    /**
+     * Executes the query task handler.
+     *
+     * @param StorageQueryTask $queryTask
+     * @throws Throwable
+     * @return mixed
+     */
+    final public function handle(
+        StorageQueryTask $queryTask
+    ): mixed {
+        $result = null;
+
+        $processingError = null;
+
+        $hasError = false;
+
+        /**
+         * True when the error originated from a downstream
+         * handler rather than this handler.
+         *
+         * @var bool
+         */
+        $isNextHandlerError = false;
+
+        /**
+         * Migrate exactly once for this handler.
+         *
+         * Each handler receives the original query task
+         * and independently performs its migration.
+         */
+        $migratedQueryTask = $this->migrateQueryTask(
+            $queryTask
+        );
+
+        /**
+         * BEGIN PROCESSING
+         */
+        try {
+            $result = $this->beginProcessing(
+                $migratedQueryTask
+            );
+        } catch (Throwable $error) {
+            $hasError = true;
+
+            $processingError = $error;
+
+            /**
+             * Determine whether this is a skip-handler signal.
+             */
+            $isSkipSignal =
+                $error->getMessage() === $this->message;
+
+            /**
+             * Delegate processing to the next handler.
+             */
+            if (
+                $isSkipSignal
+                && $this->nextHandler !== null
+            ) {
+                try {
+                    /**
+                     * IMPORTANT:
+                     *
+                     * Pass the original, unmigrated query task.
+                     * The next handler performs its own migration.
+                     */
+                    $result = $this->nextHandler->handle(
+                        $queryTask
+                    );
+
+                    $hasError = false;
+
+                    $processingError = null;
+
+                } catch (Throwable $nextHandlerError) {
+                    $processingError = $nextHandlerError;
+
+                    $isNextHandlerError = true;
+                }
+            }
+        }
+
+        /**
+         * SUCCESSFUL PROCESSING
+         *
+         * This also executes when a downstream handler
+         * successfully produces the result.
+         */
         if (!$hasError) {
-          $this->finalizeProcessing(
-            $queryTask,
-            $result
-          );
-        } else {
-          $this->finalizeProcessingWithError(
+            try {
+                $this->finalizeProcessing(
+                    $migratedQueryTask,
+                    $result
+                );
+            } catch (Throwable $finalizeError) {
+
+                /**
+                 * Default behavior:
+                 * The finalize error fails the operation.
+                 */
+                if (
+                    $this->keepResultOnFinalizeError !== true
+                ) {
+                    throw $finalizeError;
+                }
+
+                /**
+                 * Preserve the result and record the
+                 * finalization failure.
+                 */
+                $this->recordFinalizeError(
+                    $queryTask,
+                    $finalizeError
+                );
+            }
+
+            return $result;
+        }
+
+        /**
+         * PROCESSING ERROR
+         *
+         * Notify the subclass about the processing failure.
+         */
+        $this->finalizeProcessingWithError(
             $queryTask,
             $processingError
-          );
-
-          if ($noResult
-            && $processingError->getMessage() === $this->message) {
-            $processingError = null;
-            /* @HINT:
-               
-               If there's no result and we have an error, try to 
-               > get a result from an alternate process
-            */
-            $result = $this->alternateProcessing(
-              $queryTask
-            );
-            $noResult = false;
-            return $result;
-          }
-        }
-      }
-    } catch (Exception $error) {
-      if ($hasError && !$noResult && is_null($processingError)) {
-        $hasError = false;
-        $this->finalizeProcessing(
-          $queryTask,
-          $result
         );
-      } else {
-        /* @TODO [Debug Logs]: log error here in debug/test mode */
-        throw $error;
-      }
+
+        /**
+         * ALTERNATE PROCESSING
+         *
+         * Only attempt alternate processing when:
+         *
+         * 1. The error did not originate from a downstream handler.
+         * 2. The error is a skip-handler signal.
+         */
+        if (
+            !$isNextHandlerError
+            && $processingError instanceof Throwable
+            && $processingError->getMessage() === $this->message
+        ) {
+            try {
+                return $this->alternateProcessing(
+                    $migratedQueryTask
+                );
+            } catch (Throwable $alternateError) {
+
+                /**
+                 * Preserve the original skip-processing
+                 * error as the cause of the alternate error.
+                 */
+                throw $this->withProcessingErrorAsCause(
+                    $alternateError,
+                    $processingError
+                );
+            }
+        }
+
+        /**
+         * Propagate the original processing error.
+         */
+        throw $processingError;
     }
 
-    return $result;
-  }
+    /**
+     * Records a finalizeProcessing() failure without
+     * discarding an already-produced result.
+     *
+     * If finalizeProcessingWithError() also fails,
+     * the recording failure is reported as a warning.
+     *
+     * @param StorageQueryTask $queryTask
+     * @param Throwable $finalizeError
+     * @return void
+     */
+    private function recordFinalizeError(
+        StorageQueryTask $queryTask,
+        Throwable $finalizeError
+    ): void {
+        $finalizeFailure = new RuntimeException(
+            "finalizeProcessing() failed; the result was still returned",
+            0,
+            $finalizeError
+        );
+
+        try {
+            $this->finalizeProcessingWithError(
+                $queryTask,
+                $finalizeFailure
+            );
+        } catch (Throwable $recordingError) {
+
+            /**
+             * PHP equivalent of NodeJS process.emitWarning().
+             *
+             * error_log() is used because it does not turn
+             * the warning into a thrown application exception.
+             */
+            error_log(
+                "Warning: finalizeProcessingWithError() failed " .
+                "while recording a finalizeProcessing() error. " .
+                "Cause: " . $recordingError->getMessage()
+            );
+        }
+    }
+
+    /**
+     * Preserves the original processing error when
+     * alternateProcessing() fails.
+     *
+     * PHP Throwable::getPrevious() cannot be modified after
+     * construction. Therefore, a wrapper is necessary.
+     *
+     * @param Throwable $alternateError
+     * @param Throwable $processingError
+     * @return Throwable
+     */
+    private function withProcessingErrorAsCause(
+        Throwable $alternateError,
+        Throwable $processingError
+    ): Throwable {
+        return new StorageQueryTaskAggregateException(
+            $alternateError,
+            $processingError
+        );
+    }
 }
 
 ?>
