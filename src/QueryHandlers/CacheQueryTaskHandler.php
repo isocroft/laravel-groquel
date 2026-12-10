@@ -56,27 +56,20 @@ final class CacheQueryTaskHandler extends StorageQueryTaskHandler {
     *
     * @return string|array|object
     */
-  protected function beginProcessing(EloquentQueryBuilderTask $queryTask): string|array|object {
-    $canProceedWithProcessing = false;
+  protected function beginProcessing(EloquentQueryBuilderTask $queryTask): mixed {
+    $canProceedWithProcessing = $queryTask->isRead();
     $isSQLDatabaseQueryTask = false;
 
-    /* @HINT: $sql = "select * from users|users" */
-    $sql = $queryTask->getQuerySqlString();
+    $queryHash = $queryTask->getQueryCacheKey();
 
-    if ($sql !== "|") {
-      /* @NOTE: Cannot cache select queries that contain JOIN clauses as caching those would be error-prone */
-      $canProceedWithProcessing = (strtolower(substr($sql, 0, 6)) === "select" or strtolower(substr($sql, 0, 10)) === "db_select:")
-        and (strpos(strtolower($sql), "with_join") === false);
-      $isSQLDatabaseQueryTask = true
+    if (isset($queryHash)) {
+      $isSQLDatabaseQueryTask = true;
     }
 
     if (!canProceedWithProcessing or !$isSQLDatabaseQueryTask) {
       $this->skipHandlerProcessing();
-      return [];
     }
 
-    /* @HINT: $queryHash = "19a1f14efc0f221d30afcb1e1344bebd|users" */
-    $queryHash = md5(substr($sql, 0, strpos($sql, "|"))). "|" .$queryTask->getQueryBuilderTableName();
     $isCacheHit = $this->canQuery($queryHash);
 
     if ($isCacheHit) {
@@ -94,22 +87,28 @@ final class CacheQueryTaskHandler extends StorageQueryTaskHandler {
     * @return void
     */
   protected function finalizeProcessing(EloquentQueryBuilderTask $queryTask, $result): void {
-    $canProceedWithProcessing = false;
+    $canProceedWithProcessing = $queryTask->isRead();
     $isSQLDatabaseQueryTask = false;
 
-    /* @HINT: $sql = "select * from tbl_users|tbl_users" */
-    $sql = $queryTask->getQuerySqlString();
+    $queryHash = $queryTask->getQueryCacheKey();
+    $endingTableName = $queryTask->getQueryBuilderTableName();
+      
+    if (isset($queryHash)) {
+      $isSQLDatabaseQueryTask = true
+    }
 
-    if ($sql !== "|" and strpos(strtolower($sql), "select") === false) {
-        /* @HINT: This might be a mutation query (e.g. `insert`, `delete` or `update` query) */
-        /* @NOTE: mutation queries trigger an invalidation of queries based on table names */
-        $prefix = QueryConfig::get("cache.prefix", "laravel_cache:");
-        $pattern = "|".$queryTask->getQueryBuilderTableName();
+    /* @HINT: If it is not a read, then it is a write */
+    /* @NOTE: Write or mutation (e.g. `insert`, `delete` or `update` query) */
+    if (!$canProceedWithProcessing) {
+        /* @INFO: mutations always trigger an invalidation of queries based on table name. */
+        $lprefix = QueryConfig::get("cache.prefix", "");
+        $pattern = "query:";
         $redis = QueryCache::getStore()->client();
         
-        // @INFO: Use the KEYS command in develpoment/small datasets & use SCAN for production/large datasets
+        // @INFO: Use the KEYS command in develpoment/for small datasets
+        // @TODO: Use the SCAN command in production/for large datasets
         $storedKeys = $redis->keys(
-            $prefix .'*'. $pattern
+            $lprefix . $pattern . '*' . $endingTableName
         );
         
         foreach ($storedKeys as $key) {
@@ -120,23 +119,24 @@ final class CacheQueryTaskHandler extends StorageQueryTaskHandler {
         return;
     }
 
-    if ($sql !== "|" and isset($result)) {
-      $canProceedWithProcessing = (strtolower(substr($sql, 0, 6)) === "select" or strtolower(substr($sql, 0, 10)) === "db_select:")
-        and (strpos(strtolower($sql), "with_join") === false);
-      $isSQLDatabaseQueryTask = true
-    }
-
-    if (!canProceedWithProcessing or !$isSQLDatabaseQueryTask) {
+    if (!$isSQLDatabaseQueryTask) {
       return;
     }
 
-    /* @HINT: $queryHash = "19a1f14efc0f221d30afcb1e1344bebd|tbl_users" */
-    $queryHash = md5(substr($sql, 0, strpos($sql, "|"))). "|" .$queryTask->getQueryBuilderTableName();
     $ttl = QueryConfig::get("groquel.handler.cache.ttl", 2300); // @HINT: integer value
     $isCacheMiss = !$this->canQuery($queryHash);
 
     if (isCacheMiss) {
       QueryCache::put($queryHash, $result, $ttl);
+      /*
+       QueryCache::remember(
+         $queryHash,
+         now()->addMinutes(30),
+         function () use ($queryTask) {
+           return $queryTask->getQueryTaskResult();
+         }
+       );
+       */
     }
   }
 
