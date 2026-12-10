@@ -3,10 +3,14 @@
 namespace Groquel\Laravel\QueryHandlers\Contracts;
 
 interface StorageQueryTask {
-  public function getQueryTaskName (): string;
-  public function isExecuted (): boolean;
+  public function getQueryKey (): string;
+  public function setQueryKey (string $newQueryTaskName): void;
+  public function isExecuted (): bool;
+  public function isRead(): bool;
+  public function isWrite(): bool;
+  public function getQueryCacheKey(): string; 
   public function setAsCompletelyExecuted (): void;
-  public function getQueryTaskResult (): array|object;
+  public function getQueryTaskResult (): mixed;
 }
 
 ?>
