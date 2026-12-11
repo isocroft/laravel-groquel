@@ -9,7 +9,6 @@ use Groquel\Laravel\QueryHandlerTasks\EloquentQueryBuilderTask;
 
 use Illuminate\Support\Facades\Cache as QueryCache;
 use Illuminate\Support\Facades\Config as QueryConfig;
-use Illuminate\Support\Facades\Redis;
 
 final class CacheQueryTaskHandler extends StorageQueryTaskHandler {
     
@@ -32,8 +31,8 @@ final class CacheQueryTaskHandler extends StorageQueryTaskHandler {
     * @param string $queryKey
     * @return boolean
     */
-  private function canQuery(string $queryKey): boolean {
-    return QueryCache::has($queryKey);
+  private function canQuery(string $cacheKey): boolean {
+    return QueryCache::has($cacheKey);
   }
 
   /**
@@ -123,7 +122,7 @@ final class CacheQueryTaskHandler extends StorageQueryTaskHandler {
       return;
     }
 
-    $ttl = QueryConfig::get("groquel.handler.cache.ttl", 2300); // @HINT: integer value
+    $ttl = QueryConfig::get("groquel.handler.cache.ttl", 2300);
     $isCacheMiss = !$this->canQuery($queryHash);
 
     if (isCacheMiss) {
