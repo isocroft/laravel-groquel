@@ -225,6 +225,17 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
             $requestHash
         );
 
+        /**
+         * Check whether the ressource is newer than expected
+         *
+         * If it is then if means it has been modified since
+         * the GMT datetime recorded by `If-Unmodified-Since`.
+         *
+         * @TODO: Use $x and compare with lasst `created_at` for
+         *        resource. 
+         */
+        $x = $queryTask->getUnmodifiedSince();
+
         /*
          *
          * Lock and retrieve the idempotency record.
