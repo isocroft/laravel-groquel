@@ -94,7 +94,10 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
         "select",
         "first",
         "pluck",
-        "get"
+        "get",
+        "exists",
+        "doesntExist",
+        "count"
     ];
     
     /**
@@ -123,6 +126,13 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
      * @var string|null
      */
     private ?string $idempotencyTableName = null;
+
+    /**
+     * Unmodified Since.
+     *
+     * @var string|null
+     */
+    private ?string $ifUnmodifiedSince = null;
 
     /**
      * @param QueryBuilder|Closure $queryBuilder
@@ -358,6 +368,30 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
         return !$this->isRead();
     }
 
+    /**
+     * Stores the GMT datetime value for `If-Unmodified-Since`
+     *
+     * @param string $ifUnmodifiedSince
+     * @return void
+     */
+    public function storeUnmodifiedSince(
+        string $ifUnmodifiedSince
+    ): void {
+        if (strlen($ifUnmodifiedSince) == 0) {
+            throw new InvalidArgumentException("unmodified since cannot be empty");
+        }
+
+        $this->ifUnmodifiedSince = $ifUnmodifiedSince;
+    }
+
+    /**
+     *
+     * @return string
+     */
+    public function getUnmodifiedSince(): string {
+        return $this->ifUnmodifiedSince;
+    }
+    
     /**
      * Sets the query task identifier.
      *
