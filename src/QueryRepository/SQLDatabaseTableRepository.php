@@ -59,9 +59,17 @@ final class FluentSQLQueryBuilderExecutor {
    *
    * @return mixed
    */
-   public function runExectorBuildTask(QueryBuilder|Closure $queryBuilder, string $nameOfDeferedMethodToCall, array $defferedMethodArguments = []) {
+   public function runExectorBuildTask(
+       QueryBuilder|Closure $queryBuilder,
+       string $nameOfDeferedMethodToCall,
+       array $defferedMethodArguments = []
+   ): mixed {
      return $context->queryManager->execute(
-       $this->recordExecutorBuilderTask($queryBuilder, $nameOfDeferedMethodToCall, $defferedMethodArguments)
+       $this->recordExecutorBuilderTask(
+           $queryBuilder,
+           $nameOfDeferedMethodToCall,
+           $defferedMethodArguments
+       )
      );
    }
 
@@ -73,7 +81,11 @@ final class FluentSQLQueryBuilderExecutor {
    *
    * @return EloquentQueryBuilderTask
    */
-  public function recordExecutorBuilderTask (QueryBuilder|Closure $queryBuilder, string $nameOfDeferedMethodToCall, array $defferedMethodArguments = []): EloquentQueryBuilderTask {
+  public function recordExecutorBuilderTask (
+      QueryBuilder|Closure $queryBuilder,
+      string $nameOfDeferedMethodToCall,
+      array $defferedMethodArguments = []
+  ): EloquentQueryBuilderTask {
     $queryBuilderTask = new EloquentQueryBuilderTask(
       $queryBuilder,
       $nameOfDeferedMethodToCall,
@@ -122,7 +134,8 @@ final class FluentSQLQueryBuilderExecutor {
           $queryBuilderTask->setCallbackArguments($executorResults);
         }
 
-        $queryTaskName = $queryBuilderTask->getQueryTaskName();
+        $queryTaskName = $queryBuilderTask->getQueryCacheKey();
+          
         if ($queryTaskName === "") {
           $executorResults[] = $context->queryManager->execute(
             $queryBuilderTask
@@ -250,7 +263,12 @@ abstract class SQLDatabaseTableRepository {
    *
    * @return QueryBuilder
    */
-  final protected function whereAll(QueryBuilder $queryBuilder, array $columns = [], string $operator = "like", $value = "%.*%"): QueryBuilder {
+  final protected function whereAll(
+      QueryBuilder $queryBuilder,
+      array $columns = [],
+      string $operator = "like",
+      $value = "%.*%"
+  ): QueryBuilder {
     return !empty($columns) ? $queryBuilder->whereAll($columns, $operator, $value) : $queryBuilder;
   }
 
@@ -263,7 +281,11 @@ abstract class SQLDatabaseTableRepository {
    *
    * @return QueryBuilder
    */
-  final protected function whereNone(QueryBuilder $queryBuilder, array $columns = [], string $operator = "like", $value = "%.*%"): QueryBuilder {
+  final protected function whereNone(
+      QueryBuilder $queryBuilder,
+      array $columns = [],
+      string $operator = "like",
+      $value = "%.*%"): QueryBuilder {
     return !empty($columns) ? $queryBuilder->whereNone($columns, $operator, $value) : $queryBuilder;
   }
 
@@ -276,7 +298,12 @@ abstract class SQLDatabaseTableRepository {
    *
    * @return QueryBuilder
    */
-  final protected function whereAny(QueryBuilder $queryBuilder, array $columns = [], string $operator = "like", $value = "%.*%"): QueryBuilder {  
+  final protected function whereAny(
+      QueryBuilder $queryBuilder,
+      array $columns = [],
+      string $operator = "like",
+      $value = "%.*%"
+  ): QueryBuilder {  
     return !empty($columns) ? $queryBuilder->whereAny($columns, $operator, $value) : $queryBuilder;
   }
 
@@ -287,7 +314,10 @@ abstract class SQLDatabaseTableRepository {
    *
    * @return QueryBuilder
    */
-  final protected function addWhereClauses(QueryBuilder $queryBuilder, Closure $whereClausesCallback = null): QueryBuilder {
+  final protected function addWhereClauses(
+      QueryBuilder $queryBuilder,
+      Closure $whereClausesCallback = null
+  ): QueryBuilder {
     return is_callable($whereClausesCallback) ? $queryBuilder->where($whereClausesCallback) : $queryBuilder;
   }
 
@@ -298,7 +328,10 @@ abstract class SQLDatabaseTableRepository {
    *
    * @return QueryBuilder
    */
-  final protected function addOrWhereClauses(QueryBuilder $queryBuilder, Closure $whereClausesCallback = null): QueryBuilder {
+  final protected function addOrWhereClauses(
+      QueryBuilder $queryBuilder,
+      Closure $whereClausesCallback = null
+  ): QueryBuilder {
     return is_callable($whereClausesCallback) ? $queryBuilder->orWhere($whereClausesCallback) : $queryBuilder;
   }
 
@@ -309,7 +342,10 @@ abstract class SQLDatabaseTableRepository {
    *
    * @return QueryBuilder
    */
-  final protected function addWhereClause(QueryBuilder $queryBuilder, array $whereClauseDetails = []): QueryBuilder {
+  final protected function addWhereClause(
+      QueryBuilder $queryBuilder,
+      array $whereClauseDetails = []
+  ): QueryBuilder {
     return is_callable($whereClausesCallback)
       ? call_user_func_array(
           array($queryBuilder, 'where'),
