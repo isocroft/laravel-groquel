@@ -12,12 +12,12 @@ use Illuminate\Support\Facades\Config as QueryConfig;
 use Illuminate\Support\Facades\Redis;
 
 final class CacheQueryTaskHandler extends StorageQueryTaskHandler {
+    
   /**
-   *
-   *
+   * @param string $skipHandlerErrorMessage
    */
-  public function __construct (string $customMessage = "") {
-      parent::__construct($customMessage);
+  public function __construct (string $skipHandlerErrorMessage = "") {
+      parent::__construct($skipHandlerErrorMessage);
       /* 
           @HINT: 
           
@@ -54,7 +54,7 @@ final class CacheQueryTaskHandler extends StorageQueryTaskHandler {
     * @param EloquentQueryBuilderTask $queryTask
     * @throws Exception
     *
-    * @return string|array|object
+    * @return mixed
     */
   protected function beginProcessing(EloquentQueryBuilderTask $queryTask): mixed {
     $canProceedWithProcessing = $queryTask->isRead();
@@ -156,7 +156,7 @@ final class CacheQueryTaskHandler extends StorageQueryTaskHandler {
     * @param EloquentQueryBuilderTask $queryTask
     * @throws Exception
     *
-    * @return string|array|object
+    * @return mixed
     */
   protected function alternateProcessing(EloquentQueryBuilderTask $queryTask) {
     $queryKey = $queryTask->getQueryKey();
