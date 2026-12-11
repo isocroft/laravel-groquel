@@ -1,5 +1,5 @@
 # Laravel-Groquel
-A simple chain of query-handlers which ensures access to any data source (e.g. database, cache, REST API endpoint) is easy, efficient and fault-tolerant for Laravel v11+ PHP apps
+A simple chain of query-handlers which ensures access to any data source (e.g. database, cache, REST API service, denormalized materialized view) is easy, efficient and fault-tolerant for Laravel v11+ PHP apps
 
 Basically, this package is the [**Tanstack Query**](https://tanstack.com/query) for every Laravel v11.x+ backend with a lot more flexibility.
 
@@ -200,11 +200,17 @@ final class UserManagement extends SQLDatabaseTableRepository {
     $queryOneBuilder = $this->addWhereClauses($this->getQueryBuilder(), function (QueryBuilder $query) {
       $query->where('status', '=', 'suspended');
     });
-    $tableName = $this->getTableName();
 
-    $this->executeGetOnQuery(
+    $queryTask = $this->executeGetOnQuery(
       $queryOneBuilder->sharedLock()
-    )->setQueryKey("db_select:|"."with_lock|".$tableName);
+    );
+    
+    $queryTask->setQueryKey("api.locked.user-active.v1");
+    
+    // @HINT: This is for setting up an idempotency tracking for the backend powered by
+    //        the `Idempotency-Key` and `If-Unmodified-Since` HTTP request headers.
+    $queryTask->setIdempotencyKey(request()->header('Idempotency-Key'), "api.control");
+    $queryTask->storeUnmodifiedSince(request()->header('If-Unmodified-Since'));
 
     $this->executeGetOnQuery(
       function (array $arguments) {
@@ -214,10 +220,23 @@ final class UserManagement extends SQLDatabaseTableRepository {
           'created_at', 'desc'
         )->groupBy('gender');
       }
-    )->setQueryKey("db_select:|"."with_modifiers|".$tableName);
+    )->setQueryKey("api.excluded.ordered.v2");
 
-    $results = $this->executeAllAndReturnResults();
-    return $results["db_select|"."with_modifiers|".$tableName];
+    $results = NULL;
+    
+    try {
+      $results = $this->executeAllAndReturnResults();
+    } catch (RuntimeException $err) {
+       if ($err->getMessage() == 'An operation with this idempotency key is already in progress or requires reconciliation.') {
+          throw new Exception("Return 409 Conflict HTTP status code");
+       }
+
+       if ($err->getMessage() == 'Idempoteency check has entered failure state as resource is newer than expected.') {
+           throw new Exception("Return 412 Precondition Failed HTTP status code");
+       }
+    }
+    
+    return $results["api.excluded.ordered.v2"];
   }
 }
 
@@ -232,7 +251,7 @@ Create custom service provider using the data repository created above
 namespace App\Providers;
 
 use App\Services\Storage\UserManagement;
-use App\Extensions\Helpers\RetryIdempotencyStorageQueryHandler;
+use App\Extensions\Helpers\RESTAPIStorageQueryHandler;
 use Groquel\Laravel\GroquelServiceProvider;
 
 class RepositoriesServiceProvider extends GroquelServiceProvider {
@@ -243,21 +262,19 @@ class RepositoriesServiceProvider extends GroquelServiceProvider {
 
     parent::register();
 
-    $this->app->bind(RetryIdempotencyStorageQueryHandler::class, function () {
-      // @HINT: This is for setting up an idempotency store for Laravel backends powered by
-      //        the `Idempotency-Key` and `If-Unmodified-Since` HTTP request headers.
-      return new RetryIdempotencyCacheStorageQueryHandler("Error message for skipping handler");
+    $this->app->bind(RESTAPIStorageQueryHandler::class, function () {
+      return new RESTAPIStorageQueryHandler("api: error message for skipping handler");
     });
 
     $this->app->singleton(UserManagement::class, function ($app) {
       [$cacheStorageQueryHandler, $databaseStorageQueryHandler] = $app['QueryHandlersList'];
-      $idempotencyCacheStorageQueryHandler = $app->make(
-        RetryIdempotencyCacheStorageQueryHandler::class
+      $apiStorageQueryHandler = $app->make(
+        RESTAPIStorageQueryHandler::class
       );
       
       $customStorageQueryHandlersList = [
         $cacheStorageQueryHandler,
-        $idempotencyCacheStorageQueryHandler,
+        $apiStorageQueryHandler,
         $databaseStorageQueryHandler
       ];
       
