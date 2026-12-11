@@ -1,14 +1,14 @@
 <?php
+
 namespace Groquel\Laravel;
 
 use Groquel\Laravel\QueryHandlers\CacheQueryTaskHandler;
 use Groquel\Laravel\QueryHandlers\DatabaseQueryTaskHandler;
 
-//use Illuminate\Container\Container;
-//use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\ServiceProvider;
 
-abstract class GroquelServiceProvider extends ServiceProvider {
+class GroquelServiceProvider extends ServiceProvider {
     /**
      * Perform post-registration booting of services.
      *
@@ -41,8 +41,11 @@ abstract class GroquelServiceProvider extends ServiceProvider {
           );
         });
 
-        $this->app->singleton('QueryHandlersList', function (/*Application|Container*/$app) {
-          return [$app->make(CacheQueryTaskHandler::class), $app->make(DatabaseQueryTaskHandler::class)];
+        $this->app->singleton('QueryHandlersList', function (Application $app) {
+          return [
+            $app->make(CacheQueryTaskHandler::class),
+            $app->make(DatabaseQueryTaskHandler::class)
+          ];
         });
     }
 }
