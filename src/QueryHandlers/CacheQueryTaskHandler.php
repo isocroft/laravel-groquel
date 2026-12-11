@@ -28,7 +28,7 @@ final class CacheQueryTaskHandler extends StorageQueryTaskHandler {
   }
 
   /**
-    * @param string $queryKey
+    * @param string $cacheKey
     * @return boolean
     */
   private function canQuery(string $cacheKey): boolean {
@@ -146,7 +146,10 @@ final class CacheQueryTaskHandler extends StorageQueryTaskHandler {
     *
     * @return void
     */
-  protected function finalizeProcessingWithError(EloquentQueryBuilderTask $queryTask, Throwable $error): void {
+  protected function finalizeProcessingWithError(
+      EloquentQueryBuilderTask $queryTask,
+      Throwable $error
+  ): void {
     $queryKey = $queryTask->getQueryKey();
     throw new Exception("Cache query task='".$queryKey."' failed; reason: ('".$error->getMessage()."')");
   }
