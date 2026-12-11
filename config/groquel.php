@@ -7,7 +7,7 @@ return [
       ]
     ],
     "tasks" => [
-      "idempotencyKeysTableName" => ""
+      "idempotencyKeysTableName" => "",
       "reconciliationWaitMilliseconds" => 50_000
     ]
 ];
