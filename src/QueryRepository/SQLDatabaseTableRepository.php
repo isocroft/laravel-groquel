@@ -5,13 +5,12 @@ namespace Groquel\Laravel\QueryRepository;
 use Closure;
 use \Exception as Exception;
 
-use Illuminate\Database\Eloquent\Model as RootModel;
-use Illuminate\Database\Eloquent\Builder as QueryBuilder;
-
 use Groquel\Laravel\QueryHandlerTasks\EloquentQueryBuilderTask;
 use Groquel\Laravel\QueryHandlers\StorageQueryTaskHandler;
 use Groquel\Laravel\QueryHandlerSupport\StorageQueryTaskHandlersManager;
 
+use Illuminate\Database\Eloquent\Model as RootModel;
+use Illuminate\Database\Eloquent\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 
 final class FluentSQLQueryBuilderExecutor {
@@ -100,7 +99,7 @@ final class FluentSQLQueryBuilderExecutor {
    * @return string
    */
   public function getLastExecutedSQLQueryAsString (): string {
-    $lastElementKey = end(array_keys($this->queryBuilderTask));
+    $lastElementKey = end(array_keys($this->queryBuilderTasks));
 
     while ($lastElementKey > 0) {
       $lastQueryBuilderTask = $this->queryBuilderTasks[$lastElementKey];
@@ -135,16 +134,10 @@ final class FluentSQLQueryBuilderExecutor {
         }
 
         $queryTaskName = $queryBuilderTask->getQueryCacheKey();
-          
-        if ($queryTaskName === "") {
-          $executorResults[] = $context->queryManager->execute(
-            $queryBuilderTask
-          );
-        } else {
-          $executorResults[$queryTaskName] = $context->queryManager->execute(
-            $queryBuilderTask
-          );
-        }
+        
+        $executorResults[$queryTaskName] = $context->queryManager->execute(
+          $queryBuilderTask
+        );
       }
 
       return $executorResults;
@@ -371,8 +364,13 @@ abstract class SQLDatabaseTableRepository {
    *
    * @return EloquentQueryBuilderTask
    */
-  final protected function executeDeleteOnQuery (QueryBuilder $queryBuilder): EloquentQueryBuilderTask {
-    return $this->executor->recordExecutorBuilderTask($queryBuilder, 'delete');
+  final protected function executeDeleteOnQuery (
+      QueryBuilder $queryBuilder
+  ): EloquentQueryBuilderTask {
+    return $this->executor->recordExecutorBuilderTask(
+        $queryBuilder,
+        'delete'
+    );
   }
 
   /**
@@ -382,8 +380,13 @@ abstract class SQLDatabaseTableRepository {
    *
    * @return EloquentQueryBuilderTask
    */
-  final protected function executeGetOnQuery (QueryBuilder $queryBuilder): EloquentQueryBuilderTask {
-    return $this->executor->recordExecutorBuilderTask($queryBuilder, 'get');
+  final protected function executeGetOnQuery (
+      QueryBuilder $queryBuilder
+  ): EloquentQueryBuilderTask {
+    return $this->executor->recordExecutorBuilderTask(
+        $queryBuilder,
+        'get'
+    );
   }
 
   /**
@@ -393,8 +396,13 @@ abstract class SQLDatabaseTableRepository {
    *
    * @return EloquentQueryBuilderTask
    */
-  final protected function executeExistsOnQuery (QueryBuilder $queryBuilder): EloquentQueryBuilderTask {
-    return $this->executor->recordExecutorBuilderTask($queryBuilder, 'exists');
+  final protected function executeExistsOnQuery (
+      QueryBuilder $queryBuilder
+  ): EloquentQueryBuilderTask {
+    return $this->executor->recordExecutorBuilderTask(
+        $queryBuilder,
+        'exists'
+    );
   }
 
   /**
@@ -403,8 +411,13 @@ abstract class SQLDatabaseTableRepository {
     *
     * @return EloquentQueryBuilderTask
     */
-  final protected function executeDoesntExistOnQuery (QueryBuilder $queryBuilder): EloquentQueryBuilderTask {
-    return $this->executor->recordExecutorBuilderTask($queryBuilder, 'doesntExist');
+  final protected function executeDoesntExistOnQuery (
+      QueryBuilder $queryBuilder
+  ): EloquentQueryBuilderTask {
+    return $this->executor->recordExecutorBuilderTask(
+        $queryBuilder,
+        'doesntExist'
+    );
   }
 
   /**
@@ -413,8 +426,13 @@ abstract class SQLDatabaseTableRepository {
     *
     * @return EloquentQueryBuilderTask
     */
-  final protected function  executeCountOnQuery (QueryBuilder $queryBuilder): EloquentQueryBuilderTask {
-    return $this->executor->recordExecutorBuilderTask($queryBuilder, 'count');
+  final protected function  executeCountOnQuery (
+      QueryBuilder $queryBuilder
+  ): EloquentQueryBuilderTask {
+    return $this->executor->recordExecutorBuilderTask(
+        $queryBuilder,
+        'count'
+    );
   }
 
   /**
@@ -423,7 +441,9 @@ abstract class SQLDatabaseTableRepository {
     *
     * @return EloquentQueryBuilderTask
     */
-  final protected function executeFirstOnQuery (QueryBuilder $queryBuilder): EloquentQueryBuilderTask {
+  final protected function executeFirstOnQuery (
+      QueryBuilder $queryBuilder
+  ): EloquentQueryBuilderTask {
     return $this->executor->recordExecutorBuilderTask(
       $queryBuilder,
       'first'
@@ -437,7 +457,10 @@ abstract class SQLDatabaseTableRepository {
    *
    * @return EloquentQueryBuilderTask
    */
-  final protected function executeUpdateOnQuery (QueryBuilder $queryBuilder, $arguments = []): EloquentQueryBuilderTask {
+  final protected function executeUpdateOnQuery (
+      QueryBuilder $queryBuilder,
+      $arguments = []
+  ): EloquentQueryBuilderTask {
     return $this->executor->recordExecutorBuilderTask(
       $queryBuilder,
       'update',
@@ -452,7 +475,10 @@ abstract class SQLDatabaseTableRepository {
    *
    * @return QueryBuilderTask
    */
-  final protected function executeInsertOnQuery (QueryBuilder $queryBuilder, $arguments = []): EloquentQueryBuilderTask {
+  final protected function executeInsertOnQuery (
+      QueryBuilder $queryBuilder,
+      $arguments = []
+  ): EloquentQueryBuilderTask {
     return $this->executor->recordExecutorBuilderTask(
       $queryBuilder,
       'insert',
@@ -467,7 +493,10 @@ abstract class SQLDatabaseTableRepository {
     *
     * @return EloquentQueryBuilderTask
     */
-  final public function fetchAllWhereCallback(array $columnsToFetch = ["*"], Closure $whereClausesCallback = null): EloquentQueryBuilderTask {
+  final public function fetchAllWhereCallback(
+      array $columnsToFetch = ["*"],
+      Closure $whereClausesCallback = null
+  ): EloquentQueryBuilderTask {
     $queryBuilder = $this->getQueryBuilder();
     $addWhereClauses = [$this, 'addWhereClauses'];
 
@@ -486,7 +515,10 @@ abstract class SQLDatabaseTableRepository {
     *
     * @return EloquentQueryBuilderTask
     */
-  final public function modify(array $rowsToUpdate = [], Closure $whereClausesCallback = null): EloquentQueryBuilderTask {
+  final public function modify(
+      array $rowsToUpdate = [],
+      Closure $whereClausesCallback = null
+  ): EloquentQueryBuilderTask {
     $queryBuilder = $this->getQueryBuilder();
     $addWhereClauses = [$this, 'addWhereClauses'];
 
