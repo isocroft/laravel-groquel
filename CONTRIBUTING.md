@@ -1,6 +1,6 @@
 # Contributing
 
-When contributing to this [Laravel Groquel][project], please first discuss the change you wish to make via issue,
+When contributing to this [Laravel Groquel][repo] project, please first discuss the change you wish to make via issue,
 email, or any other method with the owners of this repository before making a change. 
 
 Please note we have a code of conduct, please follow it in all your interactions with the project.
@@ -93,6 +93,6 @@ members of the project's leadership.
 This Code of Conduct is adapted from the [Contributor Covenant][homepage], version 2.1,
 available at [https://www.contributor-covenant.org/version/2/1/code_of_conduct][version]
 
-[project]: https://https://github.com/isocroft/laravel-groquel
+[repo]: https://https://github.com/isocroft/laravel-groquel
 [homepage]: https://contributor-covenant.org
 [version]: https://www.contributor-covenant.org/version/2/1/code_of_conduct/

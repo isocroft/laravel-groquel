@@ -184,9 +184,7 @@ final class StorageQueryTaskHandlersManager {
             );
         }
 
-        /**
-         * Preserve the former root.
-         */
+
         $formerRootTaskHandler = $this->rootTaskHandler;
 
         /**
@@ -242,5 +240,3 @@ final class StorageQueryTaskHandlersManager {
         return false;
     }
 }
-
-?>

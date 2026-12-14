@@ -4,7 +4,10 @@ namespace Groquel\Laravel\QueryHandlerTasks;
 
 use Closure;
 use BackedEnum;
+use DateTimeImmutable;
 use DateTimeInterface;
+use DateTimeZone;
+use JsonSerializable;
 use InvalidArgumentException;
 use BadMethodCallException;
 use LogicException;
@@ -13,6 +16,8 @@ use UnexpectedValueException;
 
 use Groquel\Laravel\QueryHandlers\Contracts\StorageQueryTask;
 
+use Illuminate\Contracts\Support\Arrayable;
+use Illuminate\Database\Query\Builder as BaseQueryBuilder;
 use Illuminate\Database\Query\Expression;
 use Illuminate\Support\Facades\Config as QueryConfig;
 use Illuminate\Database\Eloquent\Builder as QueryBuilder;
@@ -35,7 +40,9 @@ use Illuminate\Database\Eloquent\Builder as QueryBuilder;
  * $queryTask->setQueryKey('api.find-by-id.v1');
  * $queryTask->setCallbackArguments([10]);
  *
- * If you change the callback's behavior, change v1 to v2 in the query key.
+ * If you change the callback's behavior, such 
+ * that the query changes in form and bindings 
+ * then, change v1 to v2 in the query key.
  *
  */
 final class EloquentQueryBuilderTask implements StorageQueryTask
@@ -69,6 +76,32 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
     private array $callbackArguments;
 
     /**
+     * Extra tables this task's result depends on, from setQueryKey(..., tables: [...]).
+     *
+     * Entries are "table" or "connection:table".
+     *
+     * @var list<string>
+     */
+    private array $declaredTables = [];
+
+    /**
+     * Whether the result came from a stored idempotent response.
+     *
+     * @var bool
+     */
+    private bool $idempotentReplay = false;
+
+    /**
+     * Results of the query tasks that ran before this one (keyed by query key).
+     *
+     * @HINT: Kept apart from `$callbackArguments` so explicit callback
+     *        arguments (see @USAGE above) are not overwritten by the executor.
+     *
+     * @var array|null
+     */
+    private ?array $previousResults = null;
+
+    /**
      * Explicit query task identifier.
      *
      * @var string
@@ -89,16 +122,58 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
     
     /**
      * Supported read operations.
+     *
+     * @HINT:  Keep every entry lower-case; the lookup lower-cases the trigger.
      */
     private const READ_METHODS = [
         "select",
         "first",
+        "firstorfail",
+        "find",
+        "findmany",
+        "findorfail",
+        "sole",
+        "value",
         "pluck",
         "get",
         "exists",
-        "doesntExist",
-        "count"
+        "doesntexist",
+        "count",
+        "sum",
+        "avg",
+        "average",
+        "min",
+        "max"
     ];
+
+    /**
+     * Supported write (mutation) operations.
+     *
+     * @HINT: Read/write classification is decided by the trigger FIRST.
+     *        A trigger that is in neither list is treated as a write: that
+     *        is the safe default (never cached, always invalidates).
+     */
+    private const WRITE_METHODS = [
+        "insert",
+        "insertgetid",
+        "insertorignore",
+        "insertusing",
+        "update",
+        "updateorinsert",
+        "upsert",
+        "delete",
+        "forcedelete",
+        "increment",
+        "decrement",
+        "incrementeach",
+        "decrementeach",
+        "truncate"
+    ];
+
+    /**
+     * Default name of a query task without an explicit key.
+     */
+    private const ANONYMOUS_QUERY_KEY = "anonymous.v0";
     
     /**
      * SQL statements considered read-only.
@@ -112,13 +187,6 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
      * @var string|null
      */
     private ?string $idempotencyKey = null;
-    
-    /**
-     * Idempotency scope.
-     *
-     * @var string|null
-     */
-    private ?string $idempotencyScope = null;
     
     /**
      * Configured idempotency table name.
@@ -152,7 +220,7 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
 
         $this->callbackArguments = [];
 
-        $this->queryTaskName = "anonymous.v0";
+        $this->queryTaskName = self::ANONYMOUS_QUERY_KEY;
 
         $this->executed = false;
     }
@@ -257,7 +325,7 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
         $tableName = $this->queryBuilder->getQuery()->from;
 
         if (!is_string($tableName)) {
-            $tableName = $thi->queryBuilder->getModel()->getTable();
+            $tableName = $this->queryBuilder->getModel()->getTable();
         }
 
         if (is_string($tableName)) {
@@ -310,50 +378,66 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
      *
      * Classification rules:
      *
-     * 1. If the query has bindings or raw SQL expressions,
-     *    inspect the generated SQL statement.
+     * 1. A trigger listed in READ_METHODS is a read.
+     * 2. A trigger listed in WRITE_METHODS is a write.
+     * 3. Anything else (including an empty trigger) is a write.
      *
-     * 2. Otherwise, inspect the requested builder method.
-     *
-     * SELECT, SHOW and EXPLAIN (without ANALYZE) are reads.
-     * Everything else, including WITH statements, is a write.
+     * @HINT:  Raw SQL expressions are still inspected, but only to decide whether
+     *         a READ is safe to cache (see isCacheable()).
      *
      * @return bool
      */
     public function isRead(): bool
     {
-        if ($this->queryBuilder instanceof Closure) {
-            return in_array(
-                strtolower($this->trigger),
-                self::READ_METHODS,
-                true
-            );
+        $trigger = strtolower($this->trigger);
+
+        if (in_array($trigger, self::WRITE_METHODS, true)) {
+            return false;
         }
-    
-        $queryBuilder = $this->queryBuilder;
-    
-        $bindings = $queryBuilder->getBindings();
-    
-        $hasBindings = count($bindings) > 0;
-    
-        $hasRawExpressions = $this->queryHasRawExpressions();
-    
-        if ($hasBindings || $hasRawExpressions) {
-            $sql = $queryBuilder->toSql();
-    
-            return preg_match(
-                self::RAW_READ_PATTERN,
-                $sql
-            ) === 1;
-        }
-    
+
         return in_array(
-            strtolower($this->trigger),
+            $trigger,
             self::READ_METHODS,
             true
         );
     }
-    
+
+    /**
+     * Determines whether the result of this task may be stored in a cache.
+     *
+     * - Writes are never cacheable.
+     * - Locking reads (`lockForUpdate()`, `sharedLock()`) are never cacheable:
+     *   the lock only means something when the database is actually hit.
+     * - Reads whose raw SQL expressions don't compile to SELECT/SHOW/EXPLAIN
+     *   are not cacheable.
+     * - Closure tasks are only cacheable with an explicit query key.
+     *
+     * @return bool
+     */
+    public function isCacheable(): bool
+    {
+        if (!$this->isRead()) {
+            return false;
+        }
+
+        if ($this->queryBuilder instanceof Closure) {
+            return $this->hasExplicitQueryKey();
+        }
+
+        if ($this->queryBuilder->getQuery()->lock !== null) {
+            return false;
+        }
+
+        if ($this->queryHasRawExpressions()) {
+            return preg_match(
+                self::RAW_READ_PATTERN,
+                $this->queryBuilder->toSql()
+            ) === 1;
+        }
+
+        return true;
+    }
+
     /**
      * Determines whether this query task performs a write operation.
      *
@@ -381,33 +465,218 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
             throw new InvalidArgumentException("unmodified since cannot be empty");
         }
 
+        /* @HINT: Reject garbage early instead of failing deep inside the write. */
+        if ($this->parseHttpDate($ifUnmodifiedSince) === null) {
+            throw new InvalidArgumentException(
+                "unmodified since must be an HTTP-date, e.g. 'Sun, 13 Dec 2026 10:00:00 GMT'"
+            );
+        }
+
         $this->ifUnmodifiedSince = $ifUnmodifiedSince;
     }
 
     /**
-     *
-     * @return string
+     * Get the HTTP-date since last modified as
+     * a string
+     * 
+     * @return string|null
      */
-    public function getUnmodifiedSince(): string {
+    public function getUnmodifiedSince(): ?string {
         return $this->ifUnmodifiedSince;
+    }
+
+    /**
+     * Returns the `If-Unmodified-Since` value as a UTC date, if one was stored.
+     *
+     * @return DateTimeImmutable|null
+     */
+    public function getUnmodifiedSinceDate(): ?DateTimeImmutable {
+        return $this->ifUnmodifiedSince === null
+            ? null
+            : $this->parseHttpDate($this->ifUnmodifiedSince);
+    }
+
+    /**
+     * Returns the newest `updated_at` among the rows this task targets.
+     *
+     * Used to enforce `If-Unmodified-Since` (HTTP 412 Precondition Failed).
+     *
+     * @return DateTimeImmutable|null  null when unknown (closure, no timestamps, no rows)
+     */
+    public function getLatestUpdatedAt(): ?DateTimeImmutable {
+        if ($this->queryBuilder instanceof Closure) {
+            return null;
+        }
+
+        $model = $this->queryBuilder->getModel();
+
+        if (!$model->usesTimestamps() || $model->getUpdatedAtColumn() === null) {
+            return null;
+        }
+
+        $latest = (clone $this->queryBuilder)->max(
+            $model->qualifyColumn($model->getUpdatedAtColumn())
+        );
+
+        if ($latest === null) {
+            return null;
+        }
+
+        return $latest instanceof DateTimeInterface
+            ? DateTimeImmutable::createFromInterface($latest)
+            : new DateTimeImmutable((string) $latest, new DateTimeZone("UTC"));
+    }
+
+    /**
+     * @param string $value
+     * @return DateTimeImmutable|null
+     */
+    private function parseHttpDate(string $value): ?DateTimeImmutable {
+        $date = DateTimeImmutable::createFromFormat(
+            "D, d M Y H:i:s \\G\\M\\T",
+            trim($value),
+            new DateTimeZone("UTC")
+        );
+
+        return $date === false ? null : $date;
+    }
+
+    /**
+     * Gives access to the wrapped builder or callback.
+     *
+     * @return QueryBuilder|Closure
+     */
+    public function getQueryBuilder(): QueryBuilder|Closure {
+        return $this->queryBuilder;
     }
     
     /**
-     * Sets the query task identifier.
+     * Sets the query task identifier and, optionally, the tables its result depends on.
+     *
+     * @INFO: Writes bump a per-table version that is part of every cached read's key.
+     *        A builder task already depends on its own table (and on tables it
+     *        joins). A callback task has no table, so without `tables` it can
+     *        only expire by TTL:
+     *
+     *        $task->setQueryKey('reports.monthly.v1', tables: ['orders', 'users']);
+     *        $task->setQueryKey('audit.recent.v1', tables: ['audit:events']);   // "connection:table"
+     *
+     * @NOTE: The second argument is optional, so existing calls keep working.
+     *        `StorageQueryTask::setQueryKey()` keeps its one-argument signature.
      *
      * @param string $newQueryTaskName
+     * @param list<string> $tables  "table" or "connection:table"
      * @throws InvalidArgumentException
      * @return void
      */
     public function setQueryKey(
-        string $newQueryTaskName
+        string $newQueryTaskName,
+        array $tables = []
     ): void {
-        if (strlen($newQueryTaskName) == 0) {
+        if (strlen($newQueryTaskName) === 0) {
             throw new InvalidArgumentException("query key cannot be empty");
         }
-        
-        $tableName = $this->getQueryBuilderTableName();
-        $this->queryTaskName = "query:" . $newQueryTaskName . "|" . $tableName;
+
+        foreach ($tables as $table) {
+            if (!is_string($table) || !preg_match('/^(?:[A-Za-z0-9_\-]+:)?[A-Za-z_][A-Za-z0-9_.]*$/', $table)) {
+                throw new InvalidArgumentException(
+                    "tables must be names like 'posts', 'public.posts' or 'connection:posts'"
+                );
+            }
+        }
+
+        $this->queryTaskName = $newQueryTaskName;
+        $this->declaredTables = array_values(array_unique($tables));
+    }
+
+    /**
+     * Tables whose writes must invalidate this task's cached result.
+     *
+     * - the builder's own table (builder tasks),
+     * - tables it joins (builder tasks, reads only; see `$includeJoins`),
+     * - tables declared with setQueryKey(..., tables: [...]).
+     *
+     * An empty connection means "the default connection" and is resolved by
+     * the cache handler.
+     *
+     * @param bool $includeJoins
+     * @return list<array{ connection: string, table: string}>  sorted, unique
+     */
+    public function getDependentTables(bool $includeJoins = true): array
+    {
+        $ownConnection = $this->getQueryBuilderConnectionName();
+        $dependencies = [];
+
+        $ownTable = $this->getQueryBuilderTableName();
+        if ($ownTable !== "") {
+            $dependencies[] = ["connection" => $ownConnection, "table" => $this->stripTableAlias($ownTable)];
+        }
+
+        if ($includeJoins && !($this->queryBuilder instanceof Closure)) {
+            foreach ($this->queryBuilder->getQuery()->joins ?? [] as $join) {
+                if (is_string($join->table)) {
+                    $dependencies[] = ["connection" => $ownConnection, "table" => $this->stripTableAlias($join->table)];
+                }
+            }
+        }
+
+        foreach ($this->declaredTables as $declared) {
+            [$connection, $table] = str_contains($declared, ":")
+                ? explode(":", $declared, 2)
+                : [$ownConnection, $declared];
+
+            $dependencies[] = ["connection" => $connection, "table" => $table];
+        }
+
+        $unique = [];
+        foreach ($dependencies as $dependency) {
+            $unique[$dependency["connection"] . ":" . $dependency["table"]] = $dependency;
+        }
+        ksort($unique);
+
+        return array_values($unique);
+    }
+
+    /**
+     * "posts as p" → "posts"
+     *
+     * @param string $table
+     * @return string
+     */
+    private function stripTableAlias(string $table): string
+    {
+        return preg_split('/\s+as\s+/i', trim($table))[0];
+    }
+
+    /**
+     * Marks the result as replayed from a stored idempotent response.
+     *
+     * @return void
+     */
+    public function markAsIdempotentReplay(): void
+    {
+        $this->idempotentReplay = true;
+    }
+
+    /**
+     * Whether the result came from a stored idempotent response (the write did not run again).
+     *
+     * @return bool
+     */
+    public function isIdempotentReplay(): bool
+    {
+        return $this->idempotentReplay;
+    }
+
+    /**
+     * Whether setQueryKey() was called with a real (non-anonymous) key.
+     *
+     * @return bool
+     */
+    public function hasExplicitQueryKey(): bool
+    {
+        return $this->queryTaskName !== ""
+            && $this->queryTaskName !== self::ANONYMOUS_QUERY_KEY;
     }
 
     /**
@@ -429,7 +698,26 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
     public function setCallbackArguments(
         array $newCallbackArguments
     ): void {
-        $this->callbackArguments = $newCallbackArguments;
+        /*
+         * @HINT: `$callback(...$args)` treats string keys as NAMED arguments
+         *        (PHP 8.1+), so an associative array blows up with
+         *        "Unknown named parameter". Keep positional arguments only.
+         */
+        $this->callbackArguments = array_values($newCallbackArguments);
+    }
+
+    /**
+     * Hands the results of earlier tasks (keyed by query key) to a callback task.
+     *
+     * The callback receives them as its LAST argument:
+     * `function (...$callbackArguments, array $previousResults)`.
+     *
+     * @param array $previousResults
+     * @return void
+     */
+    public function setPreviousResults(array $previousResults): void
+    {
+        $this->previousResults = $previousResults;
     }
 
     /**
@@ -480,10 +768,7 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
         $queryBuilder = $this->queryBuilder;
 
         if ($queryBuilder instanceof Closure) {
-            if (
-                $this->queryTaskName === ""
-                || $this->queryTaskName === "anonymous.v0"
-            ) {
+            if (!$this->hasExplicitQueryKey()) {
                 throw new LogicException(
                     "Cannot generate a consistent cache hash for an anonymous query callback. " .
                     "Assign a query key using setQueryKey()."
@@ -492,9 +777,14 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
 
             $queryIdentity = [
                 "type" => "closure",
-                "query_key" => $this->queryTaskName
+                "query_key" => $this->queryTaskName,
+                "trigger" => $this->trigger,
                 "callback_arguments" => $this->normalizeCacheValue(
                     $this->callbackArguments
+                ),
+                /* @HINT: earlier results change the callback's output, so they are part of its identity. */
+                "previous_results" => $this->normalizeCacheValue(
+                    $this->previousResults ?? []
                 )
             ];
         } else {
@@ -514,12 +804,18 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
                 $preparedBindings
             );
 
-            // @NOTE: `toRawSql()` was added in Laravel v10.15.x+
-            $sql = $this->queryBuilder->toRawSql();
+            /*
+             * @NOTE: 
+             * 
+             * `toRawSql()` was added in Laravel v10.15.x+
+             * but we will use `toSql()` here so that 
+             * hashed keys don't diverge.
+             */
+            $sql = $queryBuilder->toSql();
 
             $queryIdentity = [
                 "type" => "query",
-                "sql" => isset($sql) ? $sql : $queryBuilder->getQuery()->toSql(),
+                "sql" => $sql,
                 "bindings" => $normalizedBindings,
                 "trigger" => $this->trigger,
                 "method_arguments" => $this->normalizeCacheValue(
@@ -546,7 +842,7 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
     }
 
     /**
-     * Generates a stable/ consistent cache key.
+     * Generates a stable/consistent cache key.
      *
      * Example:
      *
@@ -555,12 +851,10 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
      * @return string
      */
     public function getQueryCacheKey(): string {
-        $queryBuilder = $this->queryBuilder;
-
-        if ($queryBuilder instanceof Closure) {
-            return $this->getQueryKey();
-        }
-
+        /*
+         * @TODO:  Closure tasks have no table name, so table-level invalidation
+         *         can't reach them; they expire by TTL only.
+         */
         $hash = $this->getQuerySqlHash();
         $tableName = $this->getQueryBuilderTableName();
         $prefix = "query";
@@ -635,6 +929,26 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
             return $normalized;
         }
 
+        /*
+         * @HINT: Previous results passed to callback tasks are usually Eloquent
+         *        collections/models; hash them by their array form.
+         */
+        if ($value instanceof Arrayable) {
+            return [
+                "__type" => "arrayable",
+                "class" => get_class($value),
+                "value" => $this->normalizeCacheValue($value->toArray())
+            ];
+        }
+
+        if ($value instanceof JsonSerializable) {
+            return [
+                "__type" => "json",
+                "class" => get_class($value),
+                "value" => $this->normalizeCacheValue($value->jsonSerialize())
+            ];
+        }
+
         if ($value instanceof Stringable) {
             return [
                 "__type" => "stringable",
@@ -685,14 +999,12 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
      * from Laravel configuration.
      *
      * @param string $idempotencyKey
-     * @param string $idempotencyScope
      * @throws InvalidArgumentException
      * @throws LogicException
      * @return void
      */
     public function setIdempotencyKey(
-        string $idempotencyKey,
-        string $idempotencyScope
+        string $idempotencyKey
     ): void {
     
         /**
@@ -717,20 +1029,11 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
         }
     
         /**
-         * Validate the idempotency scope.
-         */
-        if (trim($idempotencyScope) === "") {
-            throw new InvalidArgumentException(
-                "Idempotency scope cannot be empty"
-            );
-        }
-    
-        /**
          * Retrieve the optional idempotency table name.
          */
         $tableName = QueryConfig::get(
-            "groquel.tasks.idempotencyKeysTableName"
-        );
+            "groquel.tasks.idempotencyKeysTableName",
+        ) ?: 'groquel_idempotency_keys';
     
         if (
             !is_string($tableName)
@@ -748,8 +1051,6 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
          */
         $this->idempotencyKey = $idempotencyKey;
     
-        $this->idempotencyScope = $idempotencyScope;
-    
         $this->idempotencyTableName = $tableName;
     }
 
@@ -761,16 +1062,6 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
     public function getIdempotencyKey(): ?string
     {
         return $this->idempotencyKey;
-    }
-    
-    /**
-     * Returns the configured idempotency scope.
-     *
-     * @return string|null
-     */
-    public function getIdempotencyScope(): ?string
-    {
-        return $this->idempotencyScope;
     }
     
     /**
@@ -801,9 +1092,27 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
          * Execute it directly and return its result.
          */
         if ($queryBuilder instanceof Closure) {
-            return $queryBuilder(
-                ...$this->callbackArguments
-            );
+            $arguments = $this->callbackArguments;
+
+            if ($this->previousResults !== null) {
+                $arguments[] = $this->previousResults;
+            }
+
+            $returned = $queryBuilder(...$arguments);
+
+            /*
+             * @HINT: The README returns a *builder* from the callback and expects
+             *        it to run. If a trigger is set, run it on the returned builder;
+             *        otherwise the un-executed builder object would be returned.
+             */
+            if (
+                $this->trigger !== ""
+                && ($returned instanceof QueryBuilder || $returned instanceof BaseQueryBuilder)
+            ) {
+                return $returned->{$this->trigger}(...$this->methodArguments);
+            }
+
+            return $returned;
         }
 
         /**
@@ -817,6 +1126,10 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
 
         /**
          * Verify that the requested operation is callable.
+         *
+         * @NOTE: Eloquent's Builder has `__call()`, so is_callable() is always
+         *        true for it. Unknown methods still end up as a
+         *        BadMethodCallException thrown by Laravel's ForwardsCalls.
          */
         if (!is_callable([$queryBuilder, $this->trigger])) {
             throw new BadMethodCallException(
@@ -834,5 +1147,3 @@ final class EloquentQueryBuilderTask implements StorageQueryTask
         );
     }
 }
-
-?>

@@ -8,146 +8,11 @@ use \Exception as Exception;
 use Groquel\Laravel\QueryHandlerTasks\EloquentQueryBuilderTask;
 use Groquel\Laravel\QueryHandlers\StorageQueryTaskHandler;
 use Groquel\Laravel\QueryHandlerSupport\StorageQueryTaskHandlersManager;
+use Groquel\Laravel\QueryRepository\FluentSQLQueryBuilderExecutor;
+use Groquel\Laravel\Events\QueryTransactionRolledBack;
 
 use Illuminate\Database\Eloquent\Model as RootModel;
 use Illuminate\Database\Eloquent\Builder as QueryBuilder;
-use Illuminate\Support\Facades\DB;
-
-final class FluentSQLQueryBuilderExecutor {
-  /**
-   * @var QueryBuilderTask[] $queryBuilderTasks
-   */
-  private $queryBuilderTasks;
-
-  /**
-   * @var StorageQueryTaskHandlersManager $queryManager
-   */
-  private $queryManager;
-
-  /**
-   * @param StorageQueryTaskHandlersManager $queryManager
-   */
-  public function __construct(StorageQueryTaskHandlersManager $queryManager) {
-    $this->queryBuilderTasks = [];
-    $this->queryManager = $queryManager;
-  }
-
-  /**
-   * @return void
-   */
-  public function __destruct() {
-    $this->queryBuilderTasks = NULL;
-    $this->queryManager = NULL;
-  }
-
-  /**
-   *
-   * @param StorageQueryTaskHandler $newRootHandler
-   * @return void
-   */
-  public function setNewRootHandler(StorageQueryTaskHandler $newRootHandler): void {
-    $this->queryBuilderTasks = [];
-    $this->queryManager->swapRootHandler($newRootHandler);
-  }
-
-  /**
-   *
-   * @param QueryBuilder|Closure $queryBuilder
-   * @param string $nameOfDeferedMethodToCall
-   * @param array $defferedMethodArguments
-   *
-   * @return mixed
-   */
-   public function runExectorBuildTask(
-       QueryBuilder|Closure $queryBuilder,
-       string $nameOfDeferedMethodToCall,
-       array $defferedMethodArguments = []
-   ): mixed {
-     return $context->queryManager->execute(
-       $this->recordExecutorBuilderTask(
-           $queryBuilder,
-           $nameOfDeferedMethodToCall,
-           $defferedMethodArguments
-       )
-     );
-   }
-
-  /**
-   *
-   * @param QueryBuilder|Closure $queryBuilder
-   * @param string $nameOfDeferedMethodToCall
-   * @param array $defferedMethodArguments
-   *
-   * @return EloquentQueryBuilderTask
-   */
-  public function recordExecutorBuilderTask (
-      QueryBuilder|Closure $queryBuilder,
-      string $nameOfDeferedMethodToCall,
-      array $defferedMethodArguments = []
-  ): EloquentQueryBuilderTask {
-    $queryBuilderTask = new EloquentQueryBuilderTask(
-      $queryBuilder,
-      $nameOfDeferedMethodToCall,
-      $defferedMethodArguments
-    );
-    $this->queryBuilderTasks[] = $queryBuilderTask;
-
-    return $queryBuilderTask;
-  }
-
-  /**
-   * @return string
-   */
-  public function getLastExecutedSQLQueryAsString (): string {
-    $lastElementKey = end(array_keys($this->queryBuilderTasks));
-
-    while ($lastElementKey > 0) {
-      $lastQueryBuilderTask = $this->queryBuilderTasks[$lastElementKey];
-      if ($lastQueryBuilderTask->isExecuted()) {
-        return $lastQueryBuilderTask->getQueryBuilderSqlString();
-      }
-      --$lastElementKey;
-    }
-
-    return "";
-  }
-
-  /**
-   *
-   * @throws Exception
-   *
-   * @return mixed[]
-   */
-  public function extractExecutorResults () {
-    $context = &$this;
-
-    $results = DB::transaction(function () use ($context) {
-      $executorResults = array();
-
-      foreach ($context->queryBuilderTasks as $queryBuilderTask) {
-        if ($queryBuilderTask->isExecuted()) {
-          continue;
-        }
-
-        if (count($executorResults) > 0) {
-          $queryBuilderTask->setCallbackArguments($executorResults);
-        }
-
-        $queryTaskName = $queryBuilderTask->getQueryCacheKey();
-        
-        $executorResults[$queryTaskName] = $context->queryManager->execute(
-          $queryBuilderTask
-        );
-      }
-
-      return $executorResults;
-    });
-
-    return $results;
-  }
-}
-
-
 
 abstract class SQLDatabaseTableRepository {
   /**
@@ -164,18 +29,14 @@ abstract class SQLDatabaseTableRepository {
    * @param StorageQueryTaskHandler[] $storageQueryHandlers
    * @throws Exception
    */
-  public function __construct(array $storageQueryHandlers = [], RootModel $dataModel = null) {
-    $queryManager = new StorageQueryHandlersManager($storageQueryHandlers);
-    $this->executor = new FluentSQLQueryBuilderExecutor($queryManager);
+  public function __construct(array $storageQueryHandlers = [], ?RootModel $dataModel = null) {
+    $queryManager = new StorageQueryTaskHandlersManager($storageQueryHandlers);
     $this->dataModel = is_null($dataModel) ? $dataModel : $this->checkRootModelFullClassname($dataModel);
-  }
-
-  /**
-   * @return  void
-   */
-  public function __destruct() {
-    $this->executor = NULL;
-    $this->dataModel = NULL;
+    $this->executor = new FluentSQLQueryBuilderExecutor(
+      $queryManager,
+      /* @HINT: run each batch's transaction on the model's own connection. */
+      $this->dataModel?->getConnectionName()
+    );
   }
 
   /**
@@ -248,6 +109,21 @@ abstract class SQLDatabaseTableRepository {
   }
 
   /**
+   * Runs `$listener` whenever a batch from this repository rolls back.
+   *
+   * @INFO: The listener receives a QueryTransactionRolledBack event (connection,
+   *        forgotten cache keys, query keys of the batch, the exception). The
+   *        exception is still thrown to the caller of executeAllAndReturnResults().
+   *        The same event is dispatched through Laravel's event dispatcher.
+   *
+   * @param Closure(QueryTransactionRolledBack): void $listener
+   * @return void
+   */
+  final public function onTransactionRollback(Closure $listener): void {
+    $this->executor->addRollbackListener($listener);
+  }
+
+  /**
    *
    * @param QueryBuilder $queryBuilder
    * @param array $columns
@@ -309,8 +185,9 @@ abstract class SQLDatabaseTableRepository {
    */
   final protected function addWhereClauses(
       QueryBuilder $queryBuilder,
-      Closure $whereClausesCallback = null
+      ?Closure $whereClausesCallback = null
   ): QueryBuilder {
+    /* @NOTE: Eloquent passes an `Illuminate\Database\Eloquent\Builder` to this callback (not `Query\Builder` as the README type-hints). */
     return is_callable($whereClausesCallback) ? $queryBuilder->where($whereClausesCallback) : $queryBuilder;
   }
 
@@ -323,7 +200,7 @@ abstract class SQLDatabaseTableRepository {
    */
   final protected function addOrWhereClauses(
       QueryBuilder $queryBuilder,
-      Closure $whereClausesCallback = null
+      ?Closure $whereClausesCallback = null
   ): QueryBuilder {
     return is_callable($whereClausesCallback) ? $queryBuilder->orWhere($whereClausesCallback) : $queryBuilder;
   }
@@ -339,22 +216,25 @@ abstract class SQLDatabaseTableRepository {
       QueryBuilder $queryBuilder,
       array $whereClauseDetails = []
   ): QueryBuilder {
-    return is_callable($whereClausesCallback)
-      ? call_user_func_array(
-          array($queryBuilder, 'where'),
-          $whereClauseDetails
-        )
+    /*
+     * @SMELL: tested `is_callable($whereClausesCallback)` — a variable that doesn't
+     *         exist in this method — so the where clause was never applied.
+     */
+    return !empty($whereClauseDetails)
+      ? $queryBuilder->where(...array_values($whereClauseDetails))
       : $queryBuilder;
   }
 
   /**
+   * Eager-loads relations on the builder.
    *
    * @param QueryBuilder $queryBuilder
+   * @param string|array $relations  e.g. 'posts' or ['posts' => fn ($q) => $q->latest()]
    *
-   * @throws Exception
+   * @return QueryBuilder
    */
-  final protected function withRelation (QueryBuilder $queryBuilder): QueryBuilder {
-    // @TODO: ...
+  final protected function withRelation (QueryBuilder $queryBuilder, string|array $relations = []): QueryBuilder {
+    return empty($relations) ? $queryBuilder : $queryBuilder->with($relations);
   }
 
   /**
@@ -381,8 +261,12 @@ abstract class SQLDatabaseTableRepository {
    * @return EloquentQueryBuilderTask
    */
   final protected function executeGetOnQuery (
-      QueryBuilder $queryBuilder
+      QueryBuilder|Closure $queryBuilder
   ): EloquentQueryBuilderTask {
+    /*
+     *
+     * @HINT:  A callback may return a builder; the trigger ('get' here) runs on it.
+     */
     return $this->executor->recordExecutorBuilderTask(
         $queryBuilder,
         'get'
@@ -397,7 +281,7 @@ abstract class SQLDatabaseTableRepository {
    * @return EloquentQueryBuilderTask
    */
   final protected function executeExistsOnQuery (
-      QueryBuilder $queryBuilder
+      QueryBuilder|Closure $queryBuilder
   ): EloquentQueryBuilderTask {
     return $this->executor->recordExecutorBuilderTask(
         $queryBuilder,
@@ -412,7 +296,7 @@ abstract class SQLDatabaseTableRepository {
     * @return EloquentQueryBuilderTask
     */
   final protected function executeDoesntExistOnQuery (
-      QueryBuilder $queryBuilder
+      QueryBuilder|Closure $queryBuilder
   ): EloquentQueryBuilderTask {
     return $this->executor->recordExecutorBuilderTask(
         $queryBuilder,
@@ -427,7 +311,7 @@ abstract class SQLDatabaseTableRepository {
     * @return EloquentQueryBuilderTask
     */
   final protected function  executeCountOnQuery (
-      QueryBuilder $queryBuilder
+      QueryBuilder|Closure $queryBuilder
   ): EloquentQueryBuilderTask {
     return $this->executor->recordExecutorBuilderTask(
         $queryBuilder,
@@ -442,7 +326,7 @@ abstract class SQLDatabaseTableRepository {
     * @return EloquentQueryBuilderTask
     */
   final protected function executeFirstOnQuery (
-      QueryBuilder $queryBuilder
+      QueryBuilder|Closure $queryBuilder
   ): EloquentQueryBuilderTask {
     return $this->executor->recordExecutorBuilderTask(
       $queryBuilder,
@@ -473,7 +357,7 @@ abstract class SQLDatabaseTableRepository {
    * @param mixed[] $arguments
    * @throws Exception
    *
-   * @return QueryBuilderTask
+   * @return EloquentQueryBuilderTask
    */
   final protected function executeInsertOnQuery (
       QueryBuilder $queryBuilder,
@@ -495,13 +379,12 @@ abstract class SQLDatabaseTableRepository {
     */
   final public function fetchAllWhereCallback(
       array $columnsToFetch = ["*"],
-      Closure $whereClausesCallback = null
+      ?Closure $whereClausesCallback = null
   ): EloquentQueryBuilderTask {
     $queryBuilder = $this->getQueryBuilder();
-    $addWhereClauses = [$this, 'addWhereClauses'];
 
     $columnsToFetch = empty($columnsToFetch) ? ["*"] : $columnsToFetch;
-    $modifiedQueryBuilder = $addWhereClauses($queryBuilder, $whereClausesCallback);
+    $modifiedQueryBuilder = $this->addWhereClauses($queryBuilder, $whereClausesCallback);
 
     return $this->executeGetOnQuery(
       $modifiedQueryBuilder->select($columnsToFetch)
@@ -517,21 +400,20 @@ abstract class SQLDatabaseTableRepository {
     */
   final public function modify(
       array $rowsToUpdate = [],
-      Closure $whereClausesCallback = null
+      ?Closure $whereClausesCallback = null
   ): EloquentQueryBuilderTask {
     $queryBuilder = $this->getQueryBuilder();
-    $addWhereClauses = [$this, 'addWhereClauses'];
 
     if (empty($rowsToUpdate)) {
       throw new Exception("Cannot proceed with sql query; No rows to update found");
     }
 
-    $modifiedQueryBuilder = $addWhereClauses($queryBuilder, $whereClausesCallback);
+    $modifiedQueryBuilder = $this->addWhereClauses($queryBuilder, $whereClausesCallback);
 
     return $this->executeUpdateOnQuery(
       $modifiedQueryBuilder,
       [$rowsToUpdate]
-    )
+    );
   }
 
   /**
@@ -554,7 +436,7 @@ abstract class SQLDatabaseTableRepository {
    *
    * @return mixed
    */
-  final protected function executeAllAndReturnResults () {
+  final protected function executeAllAndReturnResults (): array {
     return $this->executor->extractExecutorResults();
   }
 
@@ -564,16 +446,13 @@ abstract class SQLDatabaseTableRepository {
     *
     * @return EloquentQueryBuilderTask
     */
-  final protected function addWhereCallback(Closure $whereClausesCallback = null): EloquentQueryBuilderTask {
+  final protected function addWhereCallback(?Closure $whereClausesCallback = null): EloquentQueryBuilderTask {
     $queryBuilder = $this->getQueryBuilder();
-    $addWhereClauses = [$this, 'addWhereClauses'];
 
-    $modifiedQueryBuilder = $addWhereClauses($queryBuilder, $whereClausesCallback);
+    $modifiedQueryBuilder = $this->addWhereClauses($queryBuilder, $whereClausesCallback);
 
     return $this->executeFirstOnQuery(
       $modifiedQueryBuilder
     );
   }
 }
-
-?>

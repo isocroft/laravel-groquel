@@ -20,7 +20,7 @@ class StorageQueryTaskAggregateException extends RuntimeException
         Throwable $alternateError,
         Throwable $processingError
     ) {
-        $this->errors = [$alternateError];
+        $this->errors = [$alternateError, $processingError];
 
         $alternateMessage = $alternateError->getMessage();
 

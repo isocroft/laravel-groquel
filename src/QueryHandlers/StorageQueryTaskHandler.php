@@ -1,5 +1,11 @@
-
 <?php
+
+/*
+ * @SMELL: This file used to start with a blank line before `<?php`.
+ *         PHP sends that newline as output and then dies with
+ *         "Namespace declaration statement has to be the very first statement".
+ * @HINT:  Nothing (not even whitespace) may come before `<?php`.
+ */
 
 namespace Groquel\Laravel\QueryHandlers;
 
@@ -136,20 +142,18 @@ abstract class StorageQueryTaskHandler
         );
       }
 
-      if ($handler instanceof StorageQueryTaskHandler) {
-        $this->nextHandler = $handler;
-        return;
-      }
-
-      throw new RuntimeException(
-        "Cannot set next handler as object provided is not a handler"
-      );
+      /**
+       *
+       * @HINT:  The parameter is already typed `?StorageQueryTaskHandler`, so PHP has
+       *         validated the type for us: `null` means "end of chain".
+       */
+      $this->nextHandler = $handler;
     }
 
     /**
      * Processes the query task.
      *
-     * @throws RuntimeException
+     * @throws Throwable
      *
      * @param StorageQueryTask $queryTask
      * @return mixed
@@ -161,7 +165,7 @@ abstract class StorageQueryTaskHandler
     /**
      * Finalizes a successful processing operation.
      *
-     * @throws RuntimeException
+     * @throws Throwable
      *
      * @param StorageQueryTask $queryTask
      * @param mixed $result
@@ -175,6 +179,23 @@ abstract class StorageQueryTaskHandler
     /**
      * Finalizes a failed processing operation.
      *
+     * Handler contract:
+     *
+     * - This hook observes a failure: log it, record metrics, clean up.
+     *   `handle()` re-throws the original error (or runs alternateProcessing())
+     *   after it returns.
+     * - `$error` is one of: this handler's own error from beginProcessing(),
+     *   the skip signal when this handler skipped and no handler after it
+     *   could answer, an error from a handler further down the chain, or a
+     *   RuntimeException("finalizeProcessing() failed …") wrapping a failed
+     *   `finalizeProcessing()` when `$keepResultOnFinalizeError` is true.
+     *
+     * @NOTE: Throwing from this hook REPLACES the original error and SKIPS
+     *        `alternateProcessing()` for this handler: the exception leaves
+     *        `handle()` immediately. Only throw here when you mean to stop the
+     *        fallback, and pass `$error` as the new exception's `$previous` so
+     *        the cause is not lost.
+     *
      * @param StorageQueryTask $queryTask
      * @param Throwable $error
      * @return void
@@ -187,7 +208,7 @@ abstract class StorageQueryTaskHandler
     /**
      * Performs an alternative processing operation.
      *
-     * @throws RuntimeException
+     * @throws Throwable
      *
      * @param StorageQueryTask $queryTask
      * @return mixed
@@ -204,11 +225,13 @@ abstract class StorageQueryTaskHandler
      *
      * @param Throwable|null $error
      * @throws Throwable
-     * @return void
+     * @return never
      */
     final protected function skipHandlerProcessing(
         ?Throwable $error = null
-    ): void {
+    ): never {
+        /* @HINT: `never` (PHP 8.1+) tells PHP & PHPStan that callers such as
+                  `migrateQueryTask()` don't need a `return` after this call. */
         if ($this->nextHandler === null) {
             throw $error ?? new RuntimeException($this->message);
         }
@@ -226,7 +249,7 @@ abstract class StorageQueryTaskHandler
      */
     protected function skipHandlerProcessingWithCustomMessage(
         string $message
-    ): void {
+    ): never {
         throw new RuntimeException($message);
     }
 
@@ -274,9 +297,25 @@ abstract class StorageQueryTaskHandler
          * Each handler receives the original query task
          * and independently performs its migration.
          */
-        $migratedQueryTask = $this->migrateQueryTask(
-            $queryTask
-        );
+        /**
+         *
+         * @HINT:  A handler that cannot even migrate the task is bypassed entirely:
+         *         no begin/finalize/alternate hooks run for it.
+         */
+        try {
+            $migratedQueryTask = $this->migrateQueryTask(
+                $queryTask
+            );
+        } catch (Throwable $migrationError) {
+            if (
+                $migrationError->getMessage() === $this->message
+                && $this->nextHandler !== null
+            ) {
+                return $this->nextHandler->handle($queryTask);
+            }
+
+            throw $migrationError;
+        }
 
         /**
          * BEGIN PROCESSING
@@ -438,7 +477,7 @@ abstract class StorageQueryTaskHandler
         } catch (Throwable $recordingError) {
 
             /**
-             * PHP equivalent of NodeJS process.emitWarning().
+             * PHP equivalent of NodeJS `process.emitWarning()`.
              *
              * error_log() is used because it does not turn
              * the warning into a thrown application exception.
@@ -472,5 +511,3 @@ abstract class StorageQueryTaskHandler
         );
     }
 }
-
-?>

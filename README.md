@@ -79,9 +79,11 @@ final class CacheThroughService {
   public function invalidateCacheContent (string $key, QueryBuilder $builder): bool {
     if (Cache::has($key)) {
       Cache::delete($key);
-      /* @HINT:
-                After clearing the cache using `$key` above, refetch from database
-                and hydrate the cache using the same key.
+      /* 
+        @HINT:
+                
+        After clearing the cache using `$key` above, refetch from database
+        and hydrate the cache using the same key.
       */
       $this->queryOperation($key, $builder, 3);
       return true;
@@ -110,66 +112,73 @@ use App\Models\Post;
 class PostController extends Controller
 {
 
-    protected $cacheService;
+  protected $cacheService;
 
-    /**
-     * Inject the CacheThroughService via the constructor.
-     */
-    public function __construct(CacheThroughService $cacheThroughService)
-    {
-        $this->cacheService = $cacheThroughService;
+  /**
+   * Inject the CacheThroughService via the constructor.
+   */
+  public function __construct(CacheThroughService $cacheThroughService)
+  {
+    $this->cacheService = $cacheThroughService;
+  }
+
+  /**
+   * Update the specified resource in storage.
+   *
+   * @param  \Illuminate\Http\Request  $request
+   * @param  int  $id
+   * @return \Illuminate\Http\Response
+   */
+  public function updatePostViewsMetadata (Request $request, $id)
+  {
+    // @HINT: Assume, failure at first until determined otherwise.
+    $payload = [
+      'status' => 'failure',
+      'data' => []
+    ];
+    $status = 422;
+    
+    $builder = Post::query()->where('id', $id);
+    
+    $data = array(
+      'last_viewed_at' => now(),
+      'read_session_duration' => $request->input('session_duration'),
+      'reads_count' => $request->input('scrolled_to_bottom') === 'yes'
+          ? DB::raw('reads_count + 1')
+          : DB::raw('reads_count + 0')
+    );
+
+    $post = $this->cacheThroughService->updateOperation($data, $builder);
+    
+    if (count($post->toArray()) > 0) {
+      /* @HINT:
+              
+        Just like in Tanstack Query where immediately after 
+        a mutation, `queryClient.invalidateQueries(...)` is called,
+        the `$this->cacheThroughService->invalidateCacheContentOperation(...)`
+        does the same to clear the cache of any previous entry using
+        the `md5(...)` hash of the `toRawSql()` as the query key.
+      */ 
+      $this->cacheService->invalidateCacheContent(
+        /* 
+          @NOTE: 
+          
+          The wrong hash is generated here because 
+          `toRawSql()` and `md5()` are both weak 
+          APIs for generating a consistent hash.
+        */
+        md5(Post::query()->select(['*'])->where('id', $id)->toRawSql()),
+        Post::query()->where('id', $id)
+      );
+      $payload = [
+        'status' => 'success',
+        'data' => $post
+      ];
+      $status = 200;
     }
 
-    /**
-     * Update the specified resource in storage.
-     *
-     * @param  \Illuminate\Http\Request  $request
-     * @param  int  $id
-     * @return \Illuminate\Http\Response
-     */
-    public function updatePostViewsMetadata (Request $request, $id)
-    {
-        // @HINT: Assume, failure at first until determined otherwise.
-        $payload = [
-            'status' => 'failure',
-            'data' => []
-        ];
-        $status = 422;
-        
-        $builder = Post::query()->where('id', $id);
-        
-        $data = array(
-            'last_viewed_at' => now(),
-            'read_session_duration' => $request->input('session_duration'),
-            'reads_count' => $request->input('scrolled_to_bottom') === 'yes'
-                ? DB::raw('reads_count + 1')
-                : DB::raw('reads_count + 0')
-        );
-
-        $post = $this->cacheThroughService->updateOperation($data, $builder);
-        
-        if (count($post->toArray()) > 0) {
-            /* @HINT:
-                    Just like in Tanstack Query where immediately after 
-                    a mutation, `queryClient.invalidateQueries(...)` is called,
-                    the `$this->cacheThroughService->invalidateCacheContentOperation(...)`
-                    does the same to clear the cache of any previous entry using
-                    the `md5(...)` hash of the `toRawSql()` as the query key.
-            */ 
-            $this->cacheService->invalidateCacheContent(
-                // @NOTE: `->toRawSql()` was added in Laravel v10.15+ 
-                md5(Post::query()->select(['*'])->where('id', $id)->toRawSql()),
-                Post::query()->where('id', $id)
-            );
-            $payload = [
-                'status' => 'success',
-                'data' => $post
-            ];
-            $status = 200;
-        }
-
-        return response()->json($payload, $status);
-    }
+    return response()->json($payload, $status);
+  }
 }
 
 ?>
@@ -178,71 +187,6 @@ From the above code snippet of a **Posts** controller, you can see that invalida
 
 Alternatively, a data repository can be created for a specific eloquent model (in this case `App\Models\User`) (or any eloquent model for that matter) to access data through the chain of handlers (while leveraging already packaged and abstracted inversion-of-control and robust error-handling). **Groquel** makes use of query keys similar to [**Tanstack Query**](https://tanstack.com/query).
 
-See below:
-
-```php
-<?php
-
-namespace App\Services\Storage;
-
-use App\Models\User;
-use Groquel\Laravel\QueryRepository\SQLDatabaseTableRepository;
-
-use Illuminate\Database\Query\Builder as QueryBuilder;
-
-final class UserManagement extends SQLDatabaseTableRepository {
-
-  public function getRootModelFullClassName () {
-    return 'App\Models\User';
-  }
-
-  public function getAllActiveUsers () {
-    $queryOneBuilder = $this->addWhereClauses($this->getQueryBuilder(), function (QueryBuilder $query) {
-      $query->where('status', '=', 'suspended');
-    });
-
-    $queryTask = $this->executeGetOnQuery(
-      $queryOneBuilder->sharedLock()
-    );
-    
-    $queryTask->setQueryKey("api.locked.user-active.v1");
-    
-    // @HINT: This is for setting up an idempotency tracking for the backend powered by
-    //        the `Idempotency-Key` and `If-Unmodified-Since` HTTP request headers.
-    $queryTask->setIdempotencyKey(request()->header('Idempotency-Key'), "api.control");
-    $queryTask->storeUnmodifiedSince(request()->header('If-Unmodified-Since'));
-
-    $this->executeGetOnQuery(
-      function (array $arguments) {
-        $innerQueryBuilder = $this->getQueryBuilder();
-
-        return $innerQueryBuilder->whereNotIn('id', array_column($arguments, 'id'))->orderBy(
-          'created_at', 'desc'
-        )->groupBy('gender');
-      }
-    )->setQueryKey("api.excluded.ordered.v2");
-
-    $results = NULL;
-    
-    try {
-      $results = $this->executeAllAndReturnResults();
-    } catch (RuntimeException $err) {
-       if ($err->getMessage() == 'An operation with this idempotency key is already in progress or requires reconciliation.') {
-          throw new Exception("Return 409 Conflict HTTP status code");
-       }
-
-       if ($err->getMessage() == 'Idempoteency check has entered failure state as resource is newer than expected.') {
-           throw new Exception("Return 412 Precondition Failed HTTP status code");
-       }
-    }
-    
-    return $results["api.excluded.ordered.v2"];
-  }
-}
-
-?>
-```
-
 Create custom service provider using the data repository created above
 
 ```php
@@ -250,8 +194,10 @@ Create custom service provider using the data repository created above
 
 namespace App\Providers;
 
-use App\Services\Storage\UserManagement;
-use App\Extensions\Helpers\RESTAPIStorageQueryHandler;
+/* @HINT: `UserManagement` is a custom data repository */
+use App\Services\Repostories\UserManagement;
+/* @HINT: `RESTAPIStorageQueryHandler` is a custom storage query handler for interfacing with a REST API */
+use App\Extensions\RESTAPIStorageQueryHandler;
 use Groquel\Laravel\GroquelServiceProvider;
 
 class RepositoriesServiceProvider extends GroquelServiceProvider {

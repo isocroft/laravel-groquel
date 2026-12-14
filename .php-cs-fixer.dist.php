@@ -4,7 +4,8 @@ $finder = (new PhpCsFixer\Finder())
     ->in(__DIR__)
     ->exclude([
         'vendor',
-        'tests/fixtures'
+        'tests/Support',
+        'tests/helpers.php'
     ])
 ;
 
