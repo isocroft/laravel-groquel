@@ -6,6 +6,10 @@ use RuntimeException;
 
 use Groquel\Laravel\Http\Middleware\EnforceIdempotency;
 use Groquel\Laravel\Idempotency\IdempotencyKeyStore;
+use Groquel\Laravel\QueryHandlers\CacheQueryTaskHandler;
+use Groquel\Laravel\QueryHandlerSupport\StorageQueryTaskHandlersManager;
+use Groquel\Laravel\QueryHandlerTasks\EloquentQueryBuilderTask;
+use Groquel\Laravel\Tests\Support\Post;
 use Groquel\Laravel\QueryHandlers\DatabaseQueryTaskHandler;
 use Groquel\Laravel\Tests\Support\InteractsWithLaravelServices;
 
@@ -200,5 +204,41 @@ final class EnforceIdempotencyMiddlewareTest extends TestCase
         $this->middleware->handle($this->request(), fn () => new JsonResponse([]), 'payments.create');
 
         $this->assertSame('http:payments.create', DB::table('groquel_idempotency_keys')->value('scope'));
+    }
+
+    #[Test]
+    public function the_middleware_and_a_query_level_idempotent_write_work_together(): void
+    {
+        $this->createPostsTable();
+
+        $chain = new StorageQueryTaskHandlersManager([
+            new CacheQueryTaskHandler('cache: skip'),
+            new DatabaseQueryTaskHandler('database: skip'),
+        ]);
+
+        /* @INFO: a controller whose write is also idempotent at the query level, as the docs show. */
+        $controller = function (Request $request) use ($chain) {
+            $this->controllerRuns++;
+            $this->app->instance('request', $request);
+
+            $task = new EloquentQueryBuilderTask(Post::query(), 'create', [['title' => 'Paid']]);
+            $task->setIdempotencyKey((string) $request->header('Idempotency-Key'));
+            $post = DB::transaction(fn () => $chain->execute($task));
+
+            return new JsonResponse(['id' => $post->getKey()], 201);
+        };
+
+        $first = $this->send($this->request(), $controller);
+        $retry = $this->send($this->request(), $controller);
+
+        $this->assertSame(201, $first->getStatusCode(), (string) $first->getContent());
+        $this->assertSame('true', $retry->headers->get('X-Idempotent-Replay'));
+        $this->assertSame(1, $this->controllerRuns);
+        $this->assertSame(1, Post::query()->count());
+
+        /* @HINT: one record per layer; they must never share an (idempotency_key, scope) row. */
+        $scopes = DB::table('groquel_idempotency_keys')->orderBy('scope')->pluck('scope')->all();
+        $this->assertCount(2, $scopes);
+        $this->assertCount(2, array_unique($scopes));
     }
 }

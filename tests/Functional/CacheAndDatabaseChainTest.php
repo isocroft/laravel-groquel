@@ -12,7 +12,7 @@ use Groquel\Laravel\QueryHandlerTasks\EloquentQueryBuilderTask;
 use Groquel\Laravel\Tests\Support\InteractsWithLaravelServices;
 use Groquel\Laravel\Tests\Support\Post;
 
-use Illuminate
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 

@@ -201,7 +201,21 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
         $request = request();
         assert($request instanceof Request);
         $scope = $request->attributes->get('mscope');
-        return 'http:' . ($scope ?? $request->route()?->getName() ?? ($request->getMethod() . ' ' . $request->path()));
+
+        /*
+         * @HINT: Query-level records live in their own "query:" namespace. The
+         *        middleware reserves (key, "http:…") for the same request and only
+         *        completes it after the controller returns, so sharing its scope
+         *        makes every idempotent write behind the middleware see that
+         *        in-progress row and fail. Same base scope, separate rows.
+         * @NOTE: `mscope` is set by EnforceIdempotency with an "http:" prefix;
+         *        it is stripped so the base reads e.g. "query:payments.create".
+         */
+        if (is_string($scope) && str_starts_with($scope, 'http:')) {
+            $scope = substr($scope, strlen('http:'));
+        }
+
+        return 'query:' . ($scope ?? $request->route()?->getName() ?? ($request->getMethod() . ' ' . $request->path()));
     }
 
     /**
@@ -295,10 +309,19 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
          */
         /**
          *
-         * @HINT:  Use a deterministic digest. `request()` is not optional so the handler
+         * @NOTE:  Use a deterministic digest. `request()` is not optional so the handler
          *         cannot be allowed to run in queues/CLI or outside a full Laravel app.
          */
-        $requestHash = $canRequestBeHandy ? $this->fingerprint() : '';
+        /*
+         * @HINT: The request fingerprint alone (method + URL + body) is the same for
+         *        every write made while handling one request. Adding the task's own
+         *        query hash keeps two different writes under one key apart: the
+         *        second is rejected as "a different request payload" instead of
+         *        silently getting the first write's stored result.
+         */
+        $requestHash = $canRequestBeHandy
+            ? hash('sha256', $this->fingerprint() . '|' . $queryTask->getQuerySqlHash())
+            : '';
 
         if (!is_string($requestHash) || $requestHash === '') {
             throw new LogicException(

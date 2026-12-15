@@ -84,14 +84,18 @@ final class EnforceIdempotency
         $store = $this->store();
         $mscope = 'http:' . ($scope ?? $request->route()?->getName() ?? ($request->getMethod() . ' ' . $request->path()));
         $request->attributes->set('mscope', $mscope);
+
+        /*
+         * @HINT: Every store call below uses `$mscope`, the computed "http:…" scope.
+         */
         $requestHash = $this->fingerprint($request);
 
-        if (!$store->reserve($key, $scope, $requestHash)) {
-            $record = $store->find($key, $scope);
+        if (!$store->reserve($key, $mscope, $requestHash)) {
+            $record = $store->find($key, $mscope);
 
             if ($record === null) {
                 // @NOTE: released between our insert and our read; one more try is enough.
-                if (!$store->reserve($key, $scope, $requestHash)) {
+                if (!$store->reserve($key, $mscope, $requestHash)) {
                     return $this->inProgress(null);
                 }
             } elseif (!hash_equals((string) $record['request_hash'], $requestHash)) {
@@ -109,7 +113,7 @@ final class EnforceIdempotency
         try {
             $response = $next($request);
         } catch (Throwable $error) {
-            $store->release($key, $scope, $requestHash);
+            $store->release($key, $mscope, $requestHash);
 
             throw $error;
         }
@@ -117,14 +121,14 @@ final class EnforceIdempotency
         $response = $this->markQueryLevelReplay($request, $response);
 
         if (!$this->isReplayable($response)) {
-            $store->release($key, $scope, $requestHash);
+            $store->release($key, $mscope, $requestHash);
 
             return $response;
         }
 
         $store->completeHttp(
             $key,
-            $scope,
+            $mscope,
             $requestHash,
             $response->getStatusCode(),
             $this->storableHeaders($response),

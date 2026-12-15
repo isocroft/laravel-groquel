@@ -12,6 +12,7 @@ use Groquel\Laravel\QueryHandlerTasks\EloquentQueryBuilderTask;
 use Groquel\Laravel\Tests\Support\InteractsWithLaravelServices;
 use Groquel\Laravel\Tests\Support\Post;
 
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -72,6 +73,22 @@ final class IdempotencyRecoveryTest extends TestCase
         return $task;
     }
 
+    /**
+     * The hash DatabaseQueryTaskHandler computes for the bound request and this task.
+     *
+     * @NOTE: Mirrors DatabaseQueryTaskHandler::fingerprint() + the task's query hash.
+     */
+    private function expectedRequestHash(EloquentQueryBuilderTask $task): string
+    {
+        $request = $this->app->make('request');
+        $fingerprint = hash(
+            'sha256',
+            $request->getMethod() . ' ' . $request->fullUrl() . "\n" . hash('sha256', (string) $request->getContent())
+        );
+
+        return hash('sha256', $fingerprint . '|' . $task->getQuerySqlHash());
+    }
+
     private function store(): IdempotencyKeyStore
     {
         return new IdempotencyKeyStore(DB::connection()->getPdo(), 'groquel_idempotency_keys');
@@ -84,8 +101,8 @@ final class IdempotencyRecoveryTest extends TestCase
     {
         DB::table('groquel_idempotency_keys')->insert([
             'idempotency_key' => 'create-post-1',
-            'scope' => 'http:api.posts',
-            'request_hash' => hash('sha256', '|' . $task->getQuerySqlHash()),
+            'scope' => 'query:api.posts',
+            'request_hash' => $this->expectedRequestHash($task),
             'reconcilation_wait_until' => sprintf('%013d', IdempotencyKeyStore::nowInMilliseconds() + $waitUntilOffsetMs),
             'created_at' => '2026-12-14 09:00:00',
         ]);
@@ -143,7 +160,7 @@ final class IdempotencyRecoveryTest extends TestCase
         $this->leaveInProgressRecord($task, -1_000);
 
         $store = $this->store();
-        $record = $store->find('create-post-1', 'api.posts');
+        $record = $store->find('create-post-1', 'query:api.posts');
         $hash = (string) $record['request_hash'];
 
         $this->assertTrue($store->reclaim($record, $hash));
