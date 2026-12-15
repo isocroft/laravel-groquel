@@ -27,11 +27,9 @@ final class PostRepository extends SQLDatabaseTableRepository
         $published = $this->addWhereClause($this->getQueryBuilder(), ['status', '=', 'published']);
         $this->executeGetOnQuery($published->orderBy('id'))->setQueryKey('posts.published.v1');
 
-        $this->executeGetOnQuery(function (array $previousResults) {
-            return $this->getQueryBuilder()
-                ->whereNotIn('id', $previousResults['posts.published.v1']->pluck('id')->all())
-                ->orderBy('id');
-        })->setQueryKey('posts.others.v1');
+        $this->executeGetOnQuery(fn(array $previousResults) => $this->getQueryBuilder()
+            ->whereNotIn('id', $previousResults['posts.published.v1']->pluck('id')->all())
+            ->orderBy('id'))->setQueryKey('posts.others.v1');
 
         return $this->executeAllAndReturnResults();
     }

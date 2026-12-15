@@ -1,6 +1,6 @@
 {
   "name": "isocroft/laravel-groquel",
-  "description": "A simple chain of query-handlers which ensures access to any data source is easy, efficient and fault-tolerant for Laravel v11+ PHP apps",
+  "description": "A simple chain of query-handlers which ensures access to any data source is easy, efficient and fault-tolerant for Laravel v12+ PHP apps",
   "keywords": [
     "laravel",
     "handlers",
@@ -25,35 +25,38 @@
   "require": {
     "php": "^8.2",
     "composer-runtime-api": "^2.0.0",
-    "illuminate/cache": "^11.0|^12.0",
-    "illuminate/console": "^11.0|^12.0",
-    "illuminate/contracts": "^11.0|^12.0",
-    "illuminate/database": "^11.0|^12.0",
-    "illuminate/http": "^11.0|^12.0",
-    "illuminate/support": "^11.0|^12.0"
+    "illuminate/cache": "^12.0",
+    "illuminate/console": "^12.0",
+    "illuminate/contracts": "^12.0",
+    "illuminate/database": "^12.0",
+    "illuminate/http": "^12.0",
+    "illuminate/support": "^12.0"
   },
   "require-dev": {
     "doctrine/coding-standard": "12.0.x-dev",
     "friendsofphp/php-cs-fixer": "^3.74",
-    "illuminate/config": "^11.0|^12.0",
-    "illuminate/events": "^11.0|^12.0",
-    "orchestra/testbench": "^9.0|^10.0",
+    "illuminate/config": "^12.0",
+    "illuminate/events": "^12.0",
+    "orchestra/testbench": "^10.0",
     "phpstan/phpstan": "^1.12",
     "phpstan/phpstan-strict-rules": "^1.6",
     "phpunit/phpunit": "^11.5",
     "rector/rector": "^1.2",
-    "spatie/laravel-query-builder": "^5.6"
+    "spatie/laravel-query-builder": "^6.0"
   },
   "scripts": {
     "test": "./vendor/bin/phpunit",
-    "test:coverage": "./vendor/bin/phpunit --coverage-clover ./coverage.xml",
-    "lint": "./vendor/bin/phpstan analyse",
+    "test:coverage": "XDEBUG_MODE=coverage ./vendor/bin/phpunit --coverage-clover=coverage.xml",
+    "lint": "./vendor/bin/phpstan analyse --memory-limit 512M",
     "prettify:fix": "./vendor/bin/php-cs-fixer fix src",
     "prettify:check": "./vendor/bin/php-cs-fixer check",
     "refactor": "./vendor/bin/rector"
   },
   "config": {
-    "sort-packages": true
+    "sort-packages": true,
+    "allow-plugins": {
+      "dealerdirect/phpcodesniffer-composer-installer": false
+    }
   },
   "minimum-stability": "dev",
   "prefer-stable": true,

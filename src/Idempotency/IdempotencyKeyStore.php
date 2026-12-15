@@ -2,12 +2,8 @@
 
 namespace Groquel\Laravel\Idempotency;
 
-use DateTimeInterface;
-use InvalidArgumentException;
-use PDO;
-use RuntimeException;
-
 use Illuminate\Support\Facades\Config as QueryConfig;
+use PDO;
 
 /**
  * Reads and writes the `groquel_idempotency_keys` table.
@@ -27,35 +23,28 @@ use Illuminate\Support\Facades\Config as QueryConfig;
  * @NOTE: `reconcilation_wait_until` keeps the column spelling of existing tables.
  *        It holds a 13-digit Unix timestamp in milliseconds.
  */
-final class IdempotencyKeyStore
+final readonly class IdempotencyKeyStore
 {
     public const MAX_KEY_LENGTH = 255;
-
-    private PDO $pdo;
 
     private string $driver;
 
     private string $table;
 
     /**
-     * @param PDO $pdo
-     * @param string $tableName  plain or schema-qualified, e.g. "public.groquel_idempotency_keys"
+     * @param string $tableName plain or schema-qualified, e.g. "public.groquel_idempotency_keys"
      */
-    public function __construct(PDO $pdo, string $tableName)
+    public function __construct(private \PDO $pdo, string $tableName)
     {
-        if (trim($tableName) === '') {
-            throw new InvalidArgumentException('The idempotency table has not been configured.');
+        if ('' === trim($tableName)) {
+            throw new \InvalidArgumentException('The idempotency table has not been configured.');
         }
-
-        $this->pdo = $pdo;
-        $this->driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $this->driver = (string) $this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME);
         $this->table = $this->quoteTableName($tableName);
     }
 
     /**
      * Current time as a Unix timestamp in milliseconds.
-     *
-     * @return int
      */
     public static function nowInMilliseconds(): int
     {
@@ -64,37 +53,24 @@ final class IdempotencyKeyStore
 
     /**
      * The configured reconciliation wait, in milliseconds.
-     *
-     * @return int
      */
     public static function reconciliationWaitMilliseconds(): int
     {
         $wait = (int) QueryConfig::get('groquel.tasks.reconciliationWaitMilliseconds', 50_000);
 
         if ($wait < 0) {
-            throw new InvalidArgumentException('The reconciliation wait duration cannot be negative.');
+            throw new \InvalidArgumentException('The reconciliation wait duration cannot be negative.');
         }
 
         return $wait;
     }
 
     /**
-     * @param int $waitMilliseconds
-     * @return string
-     */
-    private function waitUntil(int $waitMilliseconds): string
-    {
-        return sprintf('%013d', self::nowInMilliseconds() + $waitMilliseconds);
-    }
-
-    /**
      * Inserts an in-progress record unless one exists.
      *
-     * @param string $key
-     * @param string $scope
-     * @param string $requestHash
-     * @param int|null $waitMilliseconds  defaults to the configured wait
-     * @return bool  true when this call created the record
+     * @param null|int $waitMilliseconds defaults to the configured wait
+     *
+     * @return bool true when this call created the record
      */
     public function reserve(string $key, string $scope, string $requestHash, ?int $waitMilliseconds = null): bool
     {
@@ -106,7 +82,7 @@ final class IdempotencyKeyStore
                 ON CONFLICT (idempotency_key, scope) DO NOTHING",
             'mysql' => "INSERT INTO {$this->table} ({$columns}) VALUES ({$values})
                 ON DUPLICATE KEY UPDATE idempotency_key = idempotency_key",
-            default => throw new RuntimeException(
+            default => throw new \RuntimeException(
                 "Unsupported database driver for idempotency: {$this->driver}"
             ),
         };
@@ -123,42 +99,38 @@ final class IdempotencyKeyStore
          * @NOTE: PostgreSQL/SQLite report 0 rows when ON CONFLICT DO NOTHING
          *        skipped the insert; MySQL's no-op duplicate-key update does too.
          */
-        return $statement->rowCount() === 1;
+        return 1 === $statement->rowCount();
     }
 
     /**
      * Fetches a record, optionally locking it (`FOR UPDATE`, not on SQLite).
      *
-     * @param string $key
-     * @param string $scope
-     * @param bool $lock
-     * @return array<string, mixed>|null
+     * @return null|array<string, mixed>
      */
     public function find(string $key, string $scope, bool $lock = false): ?array
     {
         $sql = "SELECT * FROM {$this->table} WHERE idempotency_key = :idempotency_key AND scope = :scope";
 
-        if ($lock && $this->driver !== 'sqlite') {
+        if ($lock && 'sqlite' !== $this->driver) {
             $sql .= ' FOR UPDATE';
         }
 
         $statement = $this->pdo->prepare($sql);
         $statement->execute([':idempotency_key' => $key, ':scope' => $scope]);
 
-        $record = $statement->fetch(PDO::FETCH_ASSOC);
+        $record = $statement->fetch(\PDO::FETCH_ASSOC);
 
-        return $record === false ? null : $record;
+        return false === $record ? null : $record;
     }
 
     /**
      * Whether an in-progress record's reconciliation deadline has passed.
      *
      * @param array<string, mixed> $record
-     * @return bool
      */
     public static function isAbandoned(array $record): bool
     {
-        return $record['completed_at'] === null
+        return null === $record['completed_at']
             && (int) $record['reconcilation_wait_until'] < self::nowInMilliseconds();
     }
 
@@ -166,7 +138,6 @@ final class IdempotencyKeyStore
      * Milliseconds until an in-progress record may be reclaimed (0 when it already may).
      *
      * @param array<string, mixed> $record
-     * @return int
      */
     public static function millisecondsUntilReclaimable(array $record): int
     {
@@ -179,10 +150,10 @@ final class IdempotencyKeyStore
      * @HINT: Compare-and-swap on the old deadline: when two retries race for the
      *        same abandoned record, exactly one UPDATE matches and wins.
      *
-     * @param array<string, mixed> $record  as returned by find()
-     * @param string $requestHash  must equal the record's hash (same payload)
-     * @param int|null $waitMilliseconds
-     * @return bool  true when this call now owns the record
+     * @param array<string, mixed> $record      as returned by find()
+     * @param string               $requestHash must equal the record's hash (same payload)
+     *
+     * @return bool true when this call now owns the record
      */
     public function reclaim(array $record, string $requestHash, ?int $waitMilliseconds = null): bool
     {
@@ -208,17 +179,11 @@ final class IdempotencyKeyStore
             ':old_wait_until' => $record['reconcilation_wait_until'],
         ]);
 
-        return $statement->rowCount() === 1;
+        return 1 === $statement->rowCount();
     }
 
     /**
      * Stores a query result (typed, see ResultCodec) and completes the record.
-     *
-     * @param string $key
-     * @param string $scope
-     * @param string $requestHash
-     * @param mixed $result
-     * @return void
      */
     public function complete(string $key, string $scope, string $requestHash, mixed $result): void
     {
@@ -230,14 +195,7 @@ final class IdempotencyKeyStore
     /**
      * Stores an HTTP response's metadata and body, and completes the record.
      *
-     * @param string $key
-     * @param string $scope
-     * @param string $requestHash
-     * @param int $statusCode
-     * @param array<string, list<string|null>> $headers
-     * @param string $responseClass
-     * @param string $body
-     * @return void
+     * @param array<string, list<null|string>> $headers
      */
     public function completeHttp(
         string $key,
@@ -257,49 +215,7 @@ final class IdempotencyKeyStore
     }
 
     /**
-     * @param string $key
-     * @param string $scope
-     * @param string $requestHash
-     * @param array<string, mixed> $columns
-     * @return void
-     */
-    private function completeWith(string $key, string $scope, string $requestHash, array $columns): void
-    {
-        $assignments = [];
-        $bindings = [
-            ':idempotency_key' => $key,
-            ':scope' => $scope,
-            ':request_hash' => $requestHash,
-        ];
-
-        foreach ($columns as $column => $value) {
-            $assignments[] = "{$column} = :{$column}";
-            $bindings[":{$column}"] = $value;
-        }
-
-        $statement = $this->pdo->prepare(
-            "UPDATE {$this->table}
-                SET " . implode(', ', $assignments) . ", completed_at = CURRENT_TIMESTAMP
-              WHERE idempotency_key = :idempotency_key
-                AND scope = :scope
-                AND request_hash = :request_hash
-                AND completed_at IS NULL"
-        );
-
-        $statement->execute($bindings);
-
-        if ($statement->rowCount() !== 1) {
-            throw new RuntimeException('Unable to persist the completed idempotency record.');
-        }
-    }
-
-    /**
      * Deletes an in-progress record so the key can be used again.
-     *
-     * @param string $key
-     * @param string $scope
-     * @param string $requestHash
-     * @return void
      */
     public function release(string $key, string $scope, string $requestHash): void
     {
@@ -318,8 +234,7 @@ final class IdempotencyKeyStore
      * Resolution for records nobody came back for: deletes in-progress records
      * whose reconciliation deadline passed more than `$graceMilliseconds` ago.
      *
-     * @param int $graceMilliseconds
-     * @return int  number of deleted records
+     * @return int number of deleted records
      */
     public function purgeAbandoned(int $graceMilliseconds = 0): int
     {
@@ -337,10 +252,9 @@ final class IdempotencyKeyStore
     /**
      * Deletes completed records older than the given moment.
      *
-     * @param DateTimeInterface $before
-     * @return int  number of deleted records
+     * @return int number of deleted records
      */
-    public function purgeCompletedBefore(DateTimeInterface $before): int
+    public function purgeCompletedBefore(\DateTimeInterface $before): int
     {
         $statement = $this->pdo->prepare(
             "DELETE FROM {$this->table}
@@ -355,19 +269,52 @@ final class IdempotencyKeyStore
 
     /**
      * Whether the PDO connection currently has an open transaction.
-     *
-     * @return bool
      */
     public function inTransaction(): bool
     {
         return $this->pdo->inTransaction();
     }
 
+    private function waitUntil(int $waitMilliseconds): string
+    {
+        return sprintf('%013d', self::nowInMilliseconds() + $waitMilliseconds);
+    }
+
+    /**
+     * @param array<string, mixed> $columns
+     */
+    private function completeWith(string $key, string $scope, string $requestHash, array $columns): void
+    {
+        $assignments = [];
+        $bindings = [
+            ':idempotency_key' => $key,
+            ':scope' => $scope,
+            ':request_hash' => $requestHash,
+        ];
+
+        foreach ($columns as $column => $value) {
+            $assignments[] = "{$column} = :{$column}";
+            $bindings[":{$column}"] = $value;
+        }
+
+        $statement = $this->pdo->prepare(
+            "UPDATE {$this->table}
+                SET ".implode(', ', $assignments).', completed_at = CURRENT_TIMESTAMP
+              WHERE idempotency_key = :idempotency_key
+                AND scope = :scope
+                AND request_hash = :request_hash
+                AND completed_at IS NULL'
+        );
+
+        $statement->execute($bindings);
+
+        if (1 !== $statement->rowCount()) {
+            throw new \RuntimeException('Unable to persist the completed idempotency record.');
+        }
+    }
+
     /**
      * Quotes a configured table identifier (table names cannot be bound).
-     *
-     * @param string $tableName
-     * @return string
      */
     private function quoteTableName(string $tableName): string
     {
@@ -375,12 +322,12 @@ final class IdempotencyKeyStore
 
         foreach ($segments as $segment) {
             if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $segment)) {
-                throw new InvalidArgumentException('The configured idempotency table name is invalid.');
+                throw new \InvalidArgumentException('The configured idempotency table name is invalid.');
             }
         }
 
-        $quote = $this->driver === 'mysql' ? '`' : '"';
+        $quote = 'mysql' === $this->driver ? '`' : '"';
 
-        return implode('.', array_map(fn (string $segment): string => $quote . $segment . $quote, $segments));
+        return implode('.', array_map(fn (string $segment): string => $quote.$segment.$quote, $segments));
     }
 }

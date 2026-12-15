@@ -101,7 +101,7 @@ final class EnforceIdempotencyMiddlewareTest extends TestCase
         $this->assertSame(201, (int) $record['response_status_code']);
         $this->assertSame(JsonResponse::class, $record['response_class']);
         $this->assertSame('{"id":7,"run":1}', $record['response_body']);
-        $this->assertSame(['/payments/7'], json_decode($record['response_headers'], true)['Location']);
+        $this->assertSame(['/payments/7'], json_decode((string) $record['response_headers'], true)['Location']);
         $this->assertNotNull($record['completed_at']);
     }
 
@@ -166,7 +166,7 @@ final class EnforceIdempotencyMiddlewareTest extends TestCase
 
         try {
             $this->send($this->request(), fn () => throw new RuntimeException('boom'));
-        } catch (RuntimeException $expected) {
+        } catch (RuntimeException) {
         }
 
         $response = $this->send($this->request());

@@ -1,7 +1,7 @@
 # Laravel-Groquel
-A simple chain of query-handlers which ensures access to any data source (e.g. database, cache, REST API service, denormalized materialized view) is easy, efficient and fault-tolerant for Laravel v11+ PHP apps
+A simple chain of query-handlers which ensures access to any data source (e.g. database, cache, REST API service, denormalized materialized view) is easy, efficient and fault-tolerant for Laravel v12+ PHP apps
 
-Basically, this package is the [**Tanstack Query**](https://tanstack.com/query) for every Laravel v11.x+ backend with a lot more flexibility.
+Basically, this package is the [**Tanstack Query**](https://tanstack.com/query) for every Laravel v12.x+ backend with a lot more flexibility.
 
 Also, this package makes setting up caching of database queries a breeze using a chain of query-handler class objects. It can also easily be customized to override/swap out query-handlers you don't like while customizing the query-handlers functions (or storage query task handlers) to your taste.
 

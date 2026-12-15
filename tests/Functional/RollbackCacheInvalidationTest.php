@@ -82,7 +82,7 @@ final class RollbackCacheInvalidationTest extends TestCase
     public function a_rolled_back_batch_forgets_its_cached_reads_and_still_throws(): void
     {
         $events = [];
-        $this->posts->onTransactionRollback(function (QueryTransactionRolledBack $event) use (&$events) {
+        $this->posts->onTransactionRollback(function (QueryTransactionRolledBack $event) use (&$events): void {
             $events[] = $event;
         });
 
@@ -108,7 +108,7 @@ final class RollbackCacheInvalidationTest extends TestCase
 
         try {
             $this->runFailingBatch();
-        } catch (\Throwable $expected) {
+        } catch (\Throwable) {
         }
 
         $this->assertSame(1, $this->publishedCount());
@@ -118,13 +118,13 @@ final class RollbackCacheInvalidationTest extends TestCase
     public function the_laravel_event_is_dispatched(): void
     {
         $dispatched = [];
-        $this->app['events']->listen(QueryTransactionRolledBack::class, function ($event) use (&$dispatched) {
+        $this->app['events']->listen(QueryTransactionRolledBack::class, function ($event) use (&$dispatched): void {
             $dispatched[] = $event;
         });
 
         try {
             $this->runFailingBatch();
-        } catch (\Throwable $expected) {
+        } catch (\Throwable) {
         }
 
         $this->assertCount(1, $dispatched);
@@ -137,14 +137,14 @@ final class RollbackCacheInvalidationTest extends TestCase
         $count = fn () => $chain->execute(new EloquentQueryBuilderTask(Post::query(), 'count'));
 
         try {
-            DB::transaction(function () use ($chain, $count) {
+            DB::transaction(function () use ($chain, $count): void {
                 $chain->execute(new EloquentQueryBuilderTask(Post::query(), 'insert', [['title' => 'Uncommitted']]));
                 $this->assertSame(2, $count());
                 $this->assertCount(1, TransactionCacheJournal::pendingKeys(DB::getDefaultConnection()));
 
                 throw new RuntimeException('roll back');
             });
-        } catch (RuntimeException $expected) {
+        } catch (RuntimeException) {
         }
 
         $this->assertSame([], TransactionCacheJournal::pendingKeys(DB::getDefaultConnection()));
@@ -170,15 +170,15 @@ final class RollbackCacheInvalidationTest extends TestCase
     {
         $chain = new StorageQueryTaskHandlersManager([new CacheQueryTaskHandler('c'), new DatabaseQueryTaskHandler('d')]);
 
-        DB::transaction(function () use ($chain) {
+        DB::transaction(function () use ($chain): void {
             $chain->execute(new EloquentQueryBuilderTask(Post::query(), 'count'));
 
             try {
-                DB::transaction(function () use ($chain) {
+                DB::transaction(function () use ($chain): void {
                     $chain->execute(new EloquentQueryBuilderTask(Post::query()->where('id', 1), 'get'));
                     throw new RuntimeException('inner');
                 });
-            } catch (RuntimeException $expected) {
+            } catch (RuntimeException) {
             }
 
             $this->assertCount(1, TransactionCacheJournal::pendingKeys(DB::getDefaultConnection()));

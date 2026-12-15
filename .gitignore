@@ -4,7 +4,7 @@
 # Composer
 /build/
 /vendor/
-# /composer.lock
+composer.lock
 
 # Envs
 .env
@@ -32,7 +32,10 @@ Homestead.json
 # PHPUnit
 phpunit.xml
 phpunit.cache
+.phpunit.cache
 .phpunit.result.cache
+
+coverage.xml
 
 # PHPStan
 phpstan.neon

@@ -105,7 +105,7 @@ final class CacheAndDatabaseChainTest extends TestCase
         $task = new EloquentQueryBuilderTask(Post::query(), 'get');
 
         /* @HINT: objects with closures can't be serialized → `Cache::put()` throws inside finalizeProcessing(). */
-        Post::retrieved(function (Post $post) {
+        Post::retrieved(function (Post $post): void {
             $post->setAttribute('unserializable', fn () => null);
         });
 

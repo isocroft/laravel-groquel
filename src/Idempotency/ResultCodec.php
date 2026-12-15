@@ -2,17 +2,12 @@
 
 namespace Groquel\Laravel\Idempotency;
 
-use BackedEnum;
 use DateTimeInterface;
-use JsonException;
-use JsonSerializable;
-use RuntimeException;
-use stdClass;
-use UnitEnum;
-
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
+use JsonSerializable;
+use stdClass;
 
 /**
  * Serializes query results so that an idempotent replay returns the same
@@ -40,9 +35,7 @@ final class ResultCodec
     private const ENVELOPE_VERSION = 1;
 
     /**
-     * @param mixed $result
-     * @throws RuntimeException  when the result cannot be serialized
-     * @return string
+     * @throws \RuntimeException when the result cannot be serialized
      */
     public static function encode(mixed $result): string
     {
@@ -51,8 +44,8 @@ final class ResultCodec
                 ['__groquel' => self::ENVELOPE_VERSION, 'value' => self::encodeNode($result)],
                 JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_UNICODE
             );
-        } catch (JsonException $error) {
-            throw new RuntimeException(
+        } catch (\JsonException $error) {
+            throw new \RuntimeException(
                 'The write result could not be serialized for idempotency storage.',
                 0,
                 $error
@@ -61,20 +54,18 @@ final class ResultCodec
     }
 
     /**
-     * @param string|null $stored
-     * @throws RuntimeException  when the stored value is not valid JSON
-     * @return mixed
+     * @throws \RuntimeException when the stored value is not valid JSON
      */
     public static function decode(?string $stored): mixed
     {
-        if ($stored === null) {
+        if (null === $stored) {
             return null;
         }
 
         try {
             $payload = json_decode($stored, true, 512, JSON_THROW_ON_ERROR);
-        } catch (JsonException $error) {
-            throw new RuntimeException(
+        } catch (\JsonException $error) {
+            throw new \RuntimeException(
                 'The stored idempotency response contains invalid JSON.',
                 0,
                 $error
@@ -93,12 +84,11 @@ final class ResultCodec
     }
 
     /**
-     * @param mixed $value
      * @return array<string, mixed>
      */
     private static function encodeNode(mixed $value): array
     {
-        if ($value === null || is_scalar($value)) {
+        if (null === $value || is_scalar($value)) {
             return ['t' => 'scalar', 'v' => $value];
         }
 
@@ -109,7 +99,7 @@ final class ResultCodec
         if ($value instanceof Model) {
             return [
                 't' => 'model',
-                'c' => get_class($value),
+                'c' => $value::class,
                 'conn' => $value->getConnectionName(),
                 'exists' => $value->exists,
                 'a' => self::encodePairs($value->getAttributes()),
@@ -118,36 +108,37 @@ final class ResultCodec
         }
 
         if ($value instanceof Collection) {
-            return ['t' => 'collection', 'c' => get_class($value), 'v' => self::encodePairs($value->all())];
+            return ['t' => 'collection', 'c' => $value::class, 'v' => self::encodePairs($value->all())];
         }
 
-        if ($value instanceof DateTimeInterface) {
-            return ['t' => 'date', 'c' => get_class($value), 'v' => $value->format('Y-m-d\TH:i:s.uP')];
+        if ($value instanceof \DateTimeInterface) {
+            return ['t' => 'date', 'c' => $value::class, 'v' => $value->format('Y-m-d\TH:i:s.uP')];
         }
 
-        if ($value instanceof BackedEnum) {
-            return ['t' => 'enum', 'c' => get_class($value), 'v' => $value->value];
+        if ($value instanceof \BackedEnum) {
+            return ['t' => 'enum', 'c' => $value::class, 'v' => $value->value];
         }
 
-        if ($value instanceof UnitEnum) {
-            return ['t' => 'enum', 'c' => get_class($value), 'n' => $value->name];
+        if ($value instanceof \UnitEnum) {
+            return ['t' => 'enum', 'c' => $value::class, 'n' => $value->name];
         }
 
-        if ($value instanceof stdClass) {
+        if ($value instanceof \stdClass) {
             return ['t' => 'object', 'v' => self::encodePairs(get_object_vars($value))];
         }
 
         $arrayForm = match (true) {
             $value instanceof Arrayable => $value->toArray(),
-            $value instanceof JsonSerializable => $value->jsonSerialize(),
+            $value instanceof \JsonSerializable => $value->jsonSerialize(),
             default => get_object_vars($value),
         };
 
-        return ['t' => 'json', 'c' => get_class($value), 'v' => self::encodeNode($arrayForm)];
+        return ['t' => 'json', 'c' => $value::class, 'v' => self::encodeNode($arrayForm)];
     }
 
     /**
      * @param array<array-key, mixed> $items
+     *
      * @return list<array{0: array-key, 1: array<string, mixed>}>
      */
     private static function encodePairs(array $items): array
@@ -163,7 +154,6 @@ final class ResultCodec
 
     /**
      * @param array<string, mixed> $node
-     * @return mixed
      */
     private static function decodeNode(array $node): mixed
     {
@@ -187,7 +177,7 @@ final class ResultCodec
                 $model->setRawAttributes(self::decodePairs($node['a']), true);
                 $model->exists = (bool) $node['exists'];
 
-                if ($node['conn'] !== null) {
+                if (null !== $node['conn']) {
                     $model->setConnection($node['conn']);
                 }
 
@@ -203,26 +193,27 @@ final class ResultCodec
                 return new $class(self::decodePairs($node['v']));
 
             case 'date':
-                self::assertSubclass($class, DateTimeInterface::class);
+                self::assertSubclass($class, \DateTimeInterface::class);
 
                 return new $class($node['v']);
 
             case 'enum':
-                self::assertSubclass($class, UnitEnum::class);
+                self::assertSubclass($class, \UnitEnum::class);
 
                 return array_key_exists('v', $node)
                     ? $class::from($node['v'])
-                    : constant($class . '::' . $node['n']);
+                    : constant($class.'::'.$node['n']);
 
             case 'json':
                 return self::decodeNode($node['v']);
         }
 
-        throw new RuntimeException('The stored idempotency response has an unknown value type.');
+        throw new \RuntimeException('The stored idempotency response has an unknown value type.');
     }
 
     /**
      * @param list<array{0: array-key, 1: array<string, mixed>}> $pairs
+     *
      * @return array<array-key, mixed>
      */
     private static function decodePairs(array $pairs): array
@@ -237,14 +228,12 @@ final class ResultCodec
     }
 
     /**
-     * @param mixed $class
      * @param class-string $parent
-     * @return void
      */
     private static function assertSubclass(mixed $class, string $parent): void
     {
         if (!is_string($class) || !class_exists($class) && !enum_exists($class) || !is_a($class, $parent, true)) {
-            throw new RuntimeException(
+            throw new \RuntimeException(
                 'The stored idempotency response references an unexpected class.'
             );
         }

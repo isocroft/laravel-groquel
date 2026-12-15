@@ -2,8 +2,6 @@
 
 namespace Groquel\Laravel\Events;
 
-use Throwable;
-
 /**
  * Dispatched when a repository batch (`executeAllAndReturnResults()`) rolls back.
  *
@@ -12,18 +10,16 @@ use Throwable;
  *        what happened, including the cache entries that were forgotten because
  *        they were cached from uncommitted data.
  */
-final class QueryTransactionRolledBack {
+final readonly class QueryTransactionRolledBack
+{
     /**
-     * @param string $connectionName
      * @param list<string> $invalidatedCacheKeys
-     * @param list<string> $queryKeys  query keys of the tasks in the failed batch
-     * @param Throwable $reason
+     * @param list<string> $queryKeys            query keys of the tasks in the failed batch
      */
     public function __construct(
-        public readonly string $connectionName,
-        public readonly array $invalidatedCacheKeys,
-        public readonly array $queryKeys,
-        public readonly Throwable $reason
-    ) {
-    }
+        public string $connectionName,
+        public array $invalidatedCacheKeys,
+        public array $queryKeys,
+        public \Throwable $reason
+    ) {}
 }

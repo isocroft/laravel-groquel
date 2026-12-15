@@ -89,7 +89,7 @@ final class ResultCodecTest extends TestCase
 
         $this->assertInstanceOf(EloquentCollection::class, $eloquent);
         $this->assertInstanceOf(Post::class, $eloquent->first());
-        $this->assertSame(Collection::class, get_class($support));
+        $this->assertSame(Collection::class, $support::class);
         $this->assertSame(['x' => 1], $support->all());
         $this->assertInstanceOf(stdClass::class, $rows->first());
         $this->assertSame('A', $rows->first()->title);

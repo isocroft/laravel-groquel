@@ -2,10 +2,7 @@
 
 namespace Groquel\Laravel\Console;
 
-use DateTimeImmutable;
-
 use Groquel\Laravel\Idempotency\IdempotencyKeyStore;
-
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Config as QueryConfig;
 use Illuminate\Support\Facades\DB;
@@ -21,7 +18,8 @@ use Illuminate\Support\Facades\DB;
  *        it also deletes completed records older than that.
  *        Schedule it, e.g. `Schedule::command('groquel:idempotency:reclaim')->hourly();`
  */
-final class ReclaimIdempotencyKeysCommand extends Command {
+final class ReclaimIdempotencyKeysCommand extends Command
+{
     /**
      * @var string
      */
@@ -47,8 +45,8 @@ final class ReclaimIdempotencyKeysCommand extends Command {
 
         $hours = $this->option('completed-older-than');
 
-        if ($hours !== null && $hours !== '') {
-            $before = new DateTimeImmutable('-' . max(0, (int) $hours) . ' hours');
+        if (null !== $hours && '' !== $hours) {
+            $before = new \DateTimeImmutable('-'.max(0, (int) $hours).' hours');
             $completed = $store->purgeCompletedBefore($before);
             $this->info("Deleted {$completed} completed idempotency record(s) older than {$hours} hour(s).");
         }

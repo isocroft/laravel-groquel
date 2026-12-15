@@ -26,11 +26,11 @@ final class RecordingQueryTaskHandler extends StorageQueryTaskHandler
      * @param bool $refuseMigration        skip in migrateQueryTask()
      */
     public function __construct(
-        private string $name,
+        private readonly string $name,
         private array &$journal,
-        private mixed $answer = self::SKIP,
-        private ?Closure $alternate = null,
-        private bool $refuseMigration = false
+        private readonly mixed $answer = self::SKIP,
+        private readonly ?Closure $alternate = null,
+        private readonly bool $refuseMigration = false
     ) {
         parent::__construct($name . ': skip');
     }

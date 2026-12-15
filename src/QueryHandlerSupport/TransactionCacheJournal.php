@@ -32,7 +32,7 @@ use Illuminate\Support\Facades\Cache as QueryCache;
 final class TransactionCacheJournal
 {
     /**
-     * @var array<string, list<array{level: int, key: string}>>  connection => entries
+     * @var array<string, list<array{level: int, key: string}>> connection => entries
      */
     private static array $entries = [];
 
@@ -52,10 +52,6 @@ final class TransactionCacheJournal
 
     /**
      * Records a cache entry written inside an open transaction.
-     *
-     * @param Connection $connection
-     * @param string $cacheKey
-     * @return void
      */
     public static function recordCachedRead(Connection $connection, string $cacheKey): void
     {
@@ -73,9 +69,9 @@ final class TransactionCacheJournal
     /**
      * Forgets every entry recorded above `$newLevel` on that connection.
      *
-     * @param string $connectionName
-     * @param int $newLevel  the transaction level after the rollback
-     * @return list<string>  the cache keys forgotten by this call
+     * @param int $newLevel the transaction level after the rollback
+     *
+     * @return list<string> the cache keys forgotten by this call
      */
     public static function rolledBack(string $connectionName, int $newLevel): array
     {
@@ -93,7 +89,7 @@ final class TransactionCacheJournal
 
         self::$entries[$connectionName] = $kept;
 
-        if ($forgotten !== []) {
+        if ([] !== $forgotten) {
             self::$invalidated[$connectionName] = array_merge(
                 self::$invalidated[$connectionName] ?? [],
                 $forgotten
@@ -107,14 +103,13 @@ final class TransactionCacheJournal
      * Hands entries of a committed (nested) transaction to its parent, or
      * drops them once the outermost transaction has committed.
      *
-     * @param string $connectionName
-     * @param int $newLevel  the transaction level after the commit
-     * @return void
+     * @param int $newLevel the transaction level after the commit
      */
     public static function committed(string $connectionName, int $newLevel): void
     {
         if ($newLevel < 1) {
             unset(self::$entries[$connectionName]);
+
             return;
         }
 
@@ -128,7 +123,6 @@ final class TransactionCacheJournal
     /**
      * Returns, and clears, the keys invalidated by rollbacks on a connection.
      *
-     * @param string $connectionName
      * @return list<string>
      */
     public static function takeInvalidatedKeys(string $connectionName): array
@@ -142,7 +136,6 @@ final class TransactionCacheJournal
     /**
      * Cache keys currently waiting on a transaction outcome.
      *
-     * @param string $connectionName
      * @return list<string>
      */
     public static function pendingKeys(string $connectionName): array
@@ -152,8 +145,6 @@ final class TransactionCacheJournal
 
     /**
      * Clears all state (tests, long-running workers between jobs).
-     *
-     * @return void
      */
     public static function reset(): void
     {
@@ -162,15 +153,11 @@ final class TransactionCacheJournal
         self::$listeningOn = [];
     }
 
-    /**
-     * @param Connection $connection
-     * @return void
-     */
     private static function listenTo(Connection $connection): void
     {
         $events = $connection->getEventDispatcher();
 
-        if ($events === null || isset(self::$listeningOn[spl_object_id($events)])) {
+        if (null === $events || isset(self::$listeningOn[spl_object_id($events)])) {
             return;
         }
 

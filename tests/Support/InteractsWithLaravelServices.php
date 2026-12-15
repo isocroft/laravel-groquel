@@ -19,8 +19,7 @@ use Groquel\Laravel\QueryHandlerSupport\TransactionCacheJournal;
  *        full application (no orchestra/testbench needed).
  *
  * @NOTE: Replaces the `LaravelFaked\Core\Foundation\InteractsWithFakeLaravel`
- *        trait used by the old tests/Functional/CoreTest.php: that package is
- *        not declared in composer.json, so the old suite could not run.
+ *        trait used by `issocroft/laravel-faked` which was a former dependency.
  */
 trait InteractsWithLaravelServices
 {
@@ -93,7 +92,7 @@ trait InteractsWithLaravelServices
      */
     protected function createPostsTable(): void
     {
-        $this->capsule->schema()->create('posts', function (Blueprint $table) {
+        $this->capsule->schema()->create('posts', function (Blueprint $table): void {
             $table->id();
             $table->string('title');
             $table->string('status')->default('draft');
@@ -123,7 +122,7 @@ trait InteractsWithLaravelServices
      */
     protected function createCommentsTable(): void
     {
-        $this->capsule->schema()->create('comments', function (Blueprint $table) {
+        $this->capsule->schema()->create('comments', function (Blueprint $table): void {
             $table->id();
             $table->unsignedBigInteger('post_id');
             $table->string('body');

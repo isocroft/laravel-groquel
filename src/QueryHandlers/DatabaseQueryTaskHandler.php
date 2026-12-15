@@ -2,39 +2,27 @@
 
 namespace Groquel\Laravel\QueryHandlers;
 
-use Exception;
-use Throwable;
-use PDO;
-use RuntimeException;
-use LogicException;
-use InvalidArgumentException;
-
-use Groquel\Laravel\QueryHandlers\Contracts\StorageQueryTask;
 use Groquel\Laravel\Idempotency\IdempotencyKeyStore;
 use Groquel\Laravel\Idempotency\ResultCodec;
+use Groquel\Laravel\QueryHandlers\Contracts\StorageQueryTask;
 use Groquel\Laravel\QueryHandlerTasks\EloquentQueryBuilderTask;
-
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use PDO;
 
 final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
 {
-    /**
-     * The maximum length of the idempotency key.
-     */
-    private const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
-
     /**
      * @HINT: Public so callers can map them to HTTP 409 / 412 without
      *        copy-pasting message strings (the README compared raw strings,
      *        one of them misspelt "Idempoteency").
      */
-    public const IN_PROGRESS_MESSAGE =
-        'An operation with this idempotency key is already in progress or requires reconciliation.';
+    public const IN_PROGRESS_MESSAGE
+        = 'An operation with this idempotency key is already in progress or requires reconciliation.';
 
-    public const PRECONDITION_FAILED_MESSAGE =
-        'Idempotency check has entered failure state as resource is newer than expected.';
+    public const PRECONDITION_FAILED_MESSAGE
+        = 'Idempotency check has entered failure state as resource is newer than expected.';
 
     /**
      * Request attribute set when a write was answered from a stored response.
@@ -42,32 +30,25 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
     public const REPLAY_REQUEST_ATTRIBUTE = 'groquel.idempotent_replay';
 
     /**
-     * PDO injected through the constructor (optional).
-     *
-     * @var PDO|null
+     * The maximum length of the idempotency key.
      */
-    private ?PDO $injectedPdo;
+    private const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
 
     /**
      * PDO used for the task currently being processed.
      *
      * @HINT:  Resolve it per task unless one was injected.
-     *
-     * @var PDO|null
      */
-    private ?PDO $pdo = null;
+    private ?\PDO $pdo = null;
 
-    /**
-     * @param string $skipHandlerErrorMessage
-     * @param PDO|null $pdoInstance
-     */
     public function __construct(
-        string $skipHandlerErrorMessage = "",
-        ?PDO $pdoInstance = null
+        string $skipHandlerErrorMessage = '',
+        /**
+         * PDO injected through the constructor (optional).
+         */
+        private ?\PDO $injectedPdo = null
     ) {
         parent::__construct($skipHandlerErrorMessage);
-
-        $this->injectedPdo = $pdoInstance;
 
         /*
          * @HINT:
@@ -79,9 +60,6 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
         $this->keepResultOnFinalizeError = false;
     }
 
-    /**
-     * @return void
-     */
     public function __destruct()
     {
         parent::__destruct();
@@ -95,9 +73,7 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
     }
 
     /**
-     * @param StorageQueryTask $queryTask
-     * @throws Throwable
-     * @return StorageQueryTask
+     * @throws \Throwable
      */
     /** @phpstan-ignore return.missing */
     protected function migrateQueryTask(
@@ -116,8 +92,7 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
      * Writes with idempotency metadata are processed through
      * processIdempotentWrite().
      *
-     * @throws Throwable
-     * @return mixed
+     * @throws \Throwable
      */
     protected function beginProcessing(
         StorageQueryTask $queryTask
@@ -138,8 +113,8 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
          * A write without an idempotency key follows the normal
          * execution path.
          */
-        if ($idempotencyKey === null || $idempotencyScope === null) {
-            /* @HINT: `If-Unmodified-Since` is a precondition on the write itself, idempotency key or not. */
+        if (null === $idempotencyKey || null === $idempotencyScope) {
+            // @HINT: `If-Unmodified-Since` is a precondition on the write itself, idempotency key or not.
             $this->assertResourceUnmodifiedSince($queryTask);
 
             return $queryTask->getQueryTaskResult();
@@ -149,10 +124,53 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
     }
 
     /**
+     * Marks the query task as completely executed.
+     */
+    protected function finalizeProcessing(
+        StorageQueryTask $queryTask,
+        mixed $result
+    ): void {
+        $queryTask->setAsCompletelyExecuted();
+    }
+
+    /**
+     * Handles query-task processing failures.
+     */
+    protected function finalizeProcessingWithError(
+        StorageQueryTask $queryTask,
+        \Throwable $error
+    ): void {
+        if (
+            self::IN_PROGRESS_MESSAGE === $error->getMessage()
+            || self::PRECONDITION_FAILED_MESSAGE === $error->getMessage()
+        ) {
+            throw $error;
+        }
+
+        $queryKey = $queryTask->getQueryKey();
+
+        throw new \Exception(
+            "Database query task='{$queryKey}' failed; reason: ('{$error->getMessage()}')",
+            0,
+            $error
+        );
+    }
+
+    /**
+     * Handles tasks that cannot be processed by this handler.
+     */
+    protected function alternateProcessing(
+        StorageQueryTask $queryTask
+    ): mixed {
+        $queryKey = $queryTask->getQueryKey();
+
+        throw new \Exception(
+            "Database query task='{$queryKey}' failed; reason: unknown"
+        );
+    }
+
+    /**
      * Ensures that the query builder and handler use the same PDO instance.
-     *
-     * @param EloquentQueryBuilderTask $queryTask
-     * @return void
      */
     private function ensurePDOIsset(
         EloquentQueryBuilderTask $queryTask
@@ -160,44 +178,39 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
         $connectionName = $queryTask->getQueryBuilderConnectionName();
 
         $this->pdo = $this->injectedPdo
-            ?? DB::connection($connectionName !== "" ? $connectionName : null)->getPdo();
+            ?? DB::connection('' !== $connectionName ? $connectionName : null)->getPdo();
     }
 
     /**
      * Enforces `If-Unmodified-Since` (RFC 9110 §13.1.4) for a write.
      *
-     * @param EloquentQueryBuilderTask $queryTask
-     * @throws RuntimeException  with PRECONDITION_FAILED_MESSAGE (→ HTTP 412)
-     * @return void
+     * @throws \RuntimeException with PRECONDITION_FAILED_MESSAGE (→ HTTP 412)
      */
     private function assertResourceUnmodifiedSince(
         EloquentQueryBuilderTask $queryTask
     ): void {
         $unmodifiedSince = $queryTask->getUnmodifiedSinceDate();
 
-        if ($unmodifiedSince === null) {
+        if (null === $unmodifiedSince) {
             return;
         }
 
         $latestUpdate = $queryTask->getLatestUpdatedAt();
 
-        /*
-         * @NOTE: HTTP dates have one-second precision, so compare whole seconds.
-         */
+        // @NOTE: HTTP dates have one-second precision, so compare whole seconds.
         if (
-            $latestUpdate !== null
+            null !== $latestUpdate
             && $latestUpdate->getTimestamp() > $unmodifiedSince->getTimestamp()
         ) {
-            throw new RuntimeException(self::PRECONDITION_FAILED_MESSAGE);
+            throw new \RuntimeException(self::PRECONDITION_FAILED_MESSAGE);
         }
     }
 
     /**
-     * Get the idempotency scope
-     * 
-     * @return string
+     * Get the idempotency scope.
      */
-    private function getIdempotencyScope (): string {
+    private function getIdempotencyScope(): string
+    {
         $request = request();
         assert($request instanceof Request);
         $scope = $request->attributes->get('mscope');
@@ -215,21 +228,20 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
             $scope = substr($scope, strlen('http:'));
         }
 
-        return 'query:' . ($scope ?? $request->route()?->getName() ?? ($request->getMethod() . ' ' . $request->path()));
+        return 'query:'.($scope ?? $request->route()?->getName() ?? ($request->getMethod().' '.$request->path()));
     }
 
     /**
-     * Check that `request()` function can be used
-     * 
-     * @return bool
+     * Check that `request()` function can be used.
      */
-    private function canUseHandyRequestObject (): bool {
+    private function canUseHandyRequestObject(): bool
+    {
         $app = function_exists('app') ? app() ?? new class {
             /** @phpstan-ignore-next-line parameter.unused */
             public function bound(string $abstract): bool
             {
-                return false; //@INFO: Safe default behavior
-            } 
+                return false; // @INFO: Safe default behavior
+            }
         } : null;
 
         return !is_null($app) && $app->bound('request') && $app instanceof Container;
@@ -237,16 +249,15 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
 
     /**
      * Method + full URL + body: a retry must send exactly the same request.
-     *
-     * @return string
      */
-    private function fingerprint(): string {
+    private function fingerprint(): string
+    {
         $request = request();
         assert($request instanceof Request);
 
         return hash(
             'sha256',
-            $request->getMethod() . ' ' . $request->fullUrl() . "\n" . hash('sha256', (string) $request->getContent())
+            $request->getMethod().' '.$request->fullUrl()."\n".hash('sha256', (string) $request->getContent())
         );
     }
 
@@ -258,9 +269,7 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
      * The caller must already have started a transaction on this
      * exact PDO connection.
      *
-     * @param EloquentQueryBuilderTask $queryTask
-     * @throws Throwable
-     * @return mixed
+     * @throws \Throwable
      */
     private function processIdempotentWrite(
         EloquentQueryBuilderTask $queryTask
@@ -268,7 +277,7 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
         $this->ensurePDOIsset($queryTask);
         $this->assertTransactionIsActive();
 
-        assert($this->pdo instanceof PDO);
+        assert($this->pdo instanceof \PDO);
 
         $canRequestBeHandy = $this->canUseHandyRequestObject();
 
@@ -277,24 +286,24 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
         $tableName = $queryTask->getIdempotencyTableName();
 
         if (
-            !is_string($idempotencyKey) ||
-            $idempotencyKey === '' ||
-            !is_string($scope) ||
-            $scope === ''
+            !is_string($idempotencyKey)
+            || '' === $idempotencyKey
+            || !is_string($scope)
+            || '' === $scope
         ) {
-            throw new InvalidArgumentException(
+            throw new \InvalidArgumentException(
                 'The idempotency key and scope must both be configured.'
             );
         }
 
         if (strlen($idempotencyKey) > self::MAX_IDEMPOTENCY_KEY_LENGTH) {
-            throw new InvalidArgumentException(
+            throw new \InvalidArgumentException(
                 'The idempotency key cannot exceed 255 characters.'
             );
         }
 
-        if (!is_string($tableName) || trim($tableName) === '') {
-            throw new LogicException(
+        if (!is_string($tableName) || '' === trim($tableName)) {
+            throw new \LogicException(
                 'The idempotency table has not been configured.'
             );
         }
@@ -308,7 +317,6 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
          * This part requires `laravel/framework` helpers.php (+ `illuminate/http`) for `request()` to work
          */
         /**
-         *
          * @NOTE:  Use a deterministic digest. `request()` is not optional so the handler
          *         cannot be allowed to run in queues/CLI or outside a full Laravel app.
          */
@@ -320,11 +328,11 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
          *        silently getting the first write's stored result.
          */
         $requestHash = $canRequestBeHandy
-            ? hash('sha256', $this->fingerprint() . '|' . $queryTask->getQuerySqlHash())
+            ? hash('sha256', $this->fingerprint().'|'.$queryTask->getQuerySqlHash())
             : '';
 
-        if (!is_string($requestHash) || $requestHash === '') {
-            throw new LogicException(
+        if (!is_string($requestHash) || '' === $requestHash) {
+            throw new \LogicException(
                 'Unable to generate the idempotency request hash.'
             );
         }
@@ -334,7 +342,6 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
          *        which the EnforceIdempotency middleware shares.
          */
         $store = new IdempotencyKeyStore($this->pdo, $tableName);
- 
 
         /*
          * Attempt to reserve the key.
@@ -346,7 +353,7 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
          * The database-specific conflict handling makes this
          * operation safe when another request has already inserted
          * the same key.
-         * 
+         *
          * The composite primary key (idempotency_key, scope) guarantees that
          * only one transaction can create the reservation for a given operation.
          */
@@ -361,29 +368,26 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
          */
         $record = $store->find($idempotencyKey, $scope, true);
 
-        if ($record === null) {
-            throw new RuntimeException(
+        if (null === $record) {
+            throw new \RuntimeException(
                 'Unable to retrieve the idempotency record after reservation.'
             );
         }
 
         $storedHash = $record['request_hash'] ?? null;
 
-        /*
-         *
-         * Reject reuse of the same key for a different request.
-         */
+        // Reject reuse of the same key for a different request.
         if (!is_string($storedHash) || !hash_equals(
             $storedHash,
             $requestHash
         )) {
-            throw new RuntimeException(
+            throw new \RuntimeException(
                 'The idempotency key has already been used with a different request payload.'
             );
         }
 
         /*
-         * 
+         *
          * If the operation has completed, return the stored result.
          *
          * completed_at is the authoritative completion indicator.
@@ -393,24 +397,24 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
          *        Collection, Support Collection, stdClass rows, int …), so a
          *        retry sees the same type as the first call.
          */
-        if ($record['completed_at'] !== null) {
+        if (null !== $record['completed_at']) {
             $queryTask->markAsIdempotentReplay();
 
             if ($canRequestBeHandy) {
                 $request = request();
                 assert($request instanceof Request);
 
-                /* @INFO: EnforceIdempotency adds `X-Idempotent-Replay: true` when it sees this attribute. */
+                // @INFO: EnforceIdempotency adds `X-Idempotent-Replay: true` when it sees this attribute.
                 $request->attributes->set(self::REPLAY_REQUEST_ATTRIBUTE, true);
             }
 
             $encodedResponse = $record['response'] ?? null;
-            assert(is_string($encodedResponse) || $encodedResponse === null);
-            
+            assert(is_string($encodedResponse) || null === $encodedResponse);
+
             return ResultCodec::decode($encodedResponse);
         }
 
-        /**
+        /*
          * A record that exists but is incomplete belongs to another attempt.
          *
          * @HINT: Once its reconciliation deadline (`reconcilation_wait_until`)
@@ -419,10 +423,10 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
          *        "in progress" (HTTP 409).
          */
         if (!$reservedByThisCall && !$store->reclaim($record, $requestHash)) {
-            throw new RuntimeException(self::IN_PROGRESS_MESSAGE);
+            throw new \RuntimeException(self::IN_PROGRESS_MESSAGE);
         }
 
-        /**
+        /*
          * Check whether the resource is newer than expected.
          *
          * If it is, it has been modified since the GMT datetime
@@ -436,7 +440,7 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
          */
         $result = $queryTask->getQueryTaskResult();
 
-        /** 
+        /*
          * Persist the response and mark the operation completed.
          *
          * This update participates in the same externally managed
@@ -455,71 +459,15 @@ final class DatabaseQueryTaskHandler extends StorageQueryTaskHandler
     /**
      * Ensures that the caller has started a transaction on this
      * exact PDO connection.
-     *
-     * @return void
      */
     private function assertTransactionIsActive(): void
     {
-        assert($this->pdo instanceof PDO);
+        assert($this->pdo instanceof \PDO);
 
         if (!$this->pdo->inTransaction()) {
-            throw new LogicException(
+            throw new \LogicException(
                 'Idempotent writes must execute inside an externally managed database transaction.'
             );
         }
-    }
-
-    /**
-     * Marks the query task as completely executed.
-     *
-     * @return void
-     */
-    protected function finalizeProcessing(
-        StorageQueryTask $queryTask,
-        mixed $result
-    ): void {
-        $queryTask->setAsCompletelyExecuted();
-    }
-
-    /**
-     * Handles query-task processing failures.
-     *
-     * @param Throwable $error
-     * @return void
-     */
-    protected function finalizeProcessingWithError(
-        StorageQueryTask $queryTask,
-        Throwable $error
-    ): void {
-        
-        if (
-            $error->getMessage() === self::IN_PROGRESS_MESSAGE
-            || $error->getMessage() === self::PRECONDITION_FAILED_MESSAGE
-        ) {
-            throw $error;
-        }
-
-        $queryKey = $queryTask->getQueryKey();
-
-        throw new Exception(
-            "Database query task='{$queryKey}' failed; reason: ('{$error->getMessage()}')",
-            0,
-            $error
-        );
-    }
-
-    /**
-     * Handles tasks that cannot be processed by this handler.
-     *
-     * @return mixed
-     */
-    protected function alternateProcessing(
-        StorageQueryTask $queryTask
-    ): mixed {
-        $queryKey = $queryTask->getQueryKey();
-
-        throw new Exception(
-            "Database query task='{$queryKey}' failed; reason: unknown"
-        );
     }
 }

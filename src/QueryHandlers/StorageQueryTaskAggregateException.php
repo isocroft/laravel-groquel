@@ -2,30 +2,27 @@
 
 namespace Groquel\Laravel\QueryHandlers;
 
-use \RuntimeException;
-use \Throwable;
-
 /**
  * Preserves both the alternate-processing failure and the original
  * skip-processing failure.
  */
-class StorageQueryTaskAggregateException extends RuntimeException
+class StorageQueryTaskAggregateException extends \RuntimeException
 {
     /**
-     * @var array<int, Throwable>
+     * @var array<int, \Throwable>
      */
-    private array $errors;
+    private readonly array $errors;
 
     public function __construct(
-        Throwable $alternateError,
-        Throwable $processingError
+        \Throwable $alternateError,
+        \Throwable $processingError
     ) {
         $this->errors = [$alternateError, $processingError];
 
         $alternateMessage = $alternateError->getMessage();
 
         parent::__construct(
-            "alternateProcessing() failed: " . $alternateMessage,
+            'alternateProcessing() failed: '.$alternateMessage,
             0,
             $processingError
         );
@@ -34,7 +31,7 @@ class StorageQueryTaskAggregateException extends RuntimeException
     /**
      * Returns the errors that were aggregated.
      *
-     * @return array<int, Throwable>
+     * @return array<int, \Throwable>
      */
     public function getErrors(): array
     {

@@ -2,11 +2,9 @@
 
 namespace Groquel\Laravel\QueryHandlerSupport;
 
-use \RuntimeException;
-use \SplObjectStorage;
-
-use Groquel\Laravel\QueryHandlers\StorageQueryTaskHandler;
 use Groquel\Laravel\QueryHandlers\Contracts\StorageQueryTask;
+use Groquel\Laravel\QueryHandlers\StorageQueryTaskHandler;
+use SplObjectStorage;
 
 /**
  * @HINT:
@@ -17,11 +15,10 @@ use Groquel\Laravel\QueryHandlers\Contracts\StorageQueryTask;
  * Implements the Chain of Responsibility orchestration
  * for StorageQueryTaskHandler instances.
  */
-final class StorageQueryTaskHandlersManager {
+final class StorageQueryTaskHandlersManager
+{
     /**
      * Root handler in the chain.
-     *
-     * @var StorageQueryTaskHandler
      */
     private StorageQueryTaskHandler $rootTaskHandler;
 
@@ -33,16 +30,18 @@ final class StorageQueryTaskHandlersManager {
      * Null entries are intentionally skipped.
      *
      * @param array $storageQueryHandlers
-     * @throws RuntimeException
+     *
+     * @throws \RuntimeException
      */
     public function __construct(
         $storageQueryHandlers = []
     ) {
         if (!is_array($storageQueryHandlers)) {
-            throw new RuntimeException(
-                "Cannot proceed: storage query task handlers must be given as an array"
+            throw new \RuntimeException(
+                'Cannot proceed: storage query task handlers must be given as an array'
             );
         }
+
         /**
          * Filter out null handlers.
          *
@@ -52,18 +51,16 @@ final class StorageQueryTaskHandlersManager {
         $queryTaskHandlers = array_values(
             array_filter(
                 $storageQueryHandlers,
-                static fn ($handler): bool => $handler !== null
+                static fn ($handler): bool => null !== $handler
             )
         );
 
         $totalCount = count($queryTaskHandlers);
 
-        /**
-         * At least one handler is required.
-         */
-        if ($totalCount === 0) {
-            throw new RuntimeException(
-                "Cannot proceed: No storage query task handlers found"
+        // At least one handler is required.
+        if (0 === $totalCount) {
+            throw new \RuntimeException(
+                'Cannot proceed: No storage query task handlers found'
             );
         }
 
@@ -73,28 +70,27 @@ final class StorageQueryTaskHandlersManager {
          * SplObjectStorage compares object identity rather
          * than comparing object properties.
          */
-        $registeredHandlers = new SplObjectStorage();
+        $registeredHandlers = new \SplObjectStorage();
 
         foreach ($queryTaskHandlers as $index => $handler) {
-
-            if (!($handler instanceof StorageQueryTaskHandler)) {
-                throw new RuntimeException(
-                    "Cannot proceed: storage query task handler at position " .
-                    $index .
-                    " is not a handler"
+            if (!$handler instanceof StorageQueryTaskHandler) {
+                throw new \RuntimeException(
+                    'Cannot proceed: storage query task handler at position '
+                    .$index
+                    .' is not a handler'
                 );
             }
 
             if ($registeredHandlers->contains($handler)) {
-                throw new RuntimeException(
-                    "Cannot proceed: the same storage query task handler was given more than once"
+                throw new \RuntimeException(
+                    'Cannot proceed: the same storage query task handler was given more than once'
                 );
             }
 
             $registeredHandlers->attach($handler);
         }
 
-        /**
+        /*
          * Link handlers in the exact order supplied.
          *
          * Example:
@@ -106,7 +102,7 @@ final class StorageQueryTaskHandlersManager {
         for (
             $count = 0;
             $count + 1 < $totalCount;
-            $count++
+            ++$count
         ) {
             $previousQueryTaskHandler = $queryTaskHandlers[$count];
 
@@ -117,7 +113,7 @@ final class StorageQueryTaskHandlersManager {
             );
         }
 
-        /**
+        /*
          * Ensure the final handler terminates this chain.
          *
          * This prevents a handler that previously belonged
@@ -125,9 +121,7 @@ final class StorageQueryTaskHandlersManager {
          */
         $queryTaskHandlers[$totalCount - 1]->setNextHandler(null);
 
-        /**
-         * Set the root handler.
-         */
+        // Set the root handler.
         $this->rootTaskHandler = $queryTaskHandlers[0];
     }
 
@@ -135,9 +129,6 @@ final class StorageQueryTaskHandlersManager {
      * Executes a storage query task.
      *
      * Delegates execution to the root handler.
-     *
-     * @param StorageQueryTask $queryTask
-     * @return mixed
      */
     public function execute(
         StorageQueryTask $queryTask
@@ -153,41 +144,36 @@ final class StorageQueryTaskHandlersManager {
      * The former root becomes the next handler of the
      * newly supplied root handler.
      *
-     * @param mixed $newRootTaskHandler
-     * @throws RuntimeException
-     * @return void
+     *
+     * @throws \RuntimeException
      */
     public function swapRootHandler(
-        $newRootTaskHandler
+        mixed $newRootTaskHandler
     ): void {
-
-        /**
-         * Validate the supplied handler.
-         */
+        // Validate the supplied handler.
         if (
-            !($newRootTaskHandler instanceof StorageQueryTaskHandler)
+            !$newRootTaskHandler instanceof StorageQueryTaskHandler
         ) {
-            throw new RuntimeException(
+            throw new \RuntimeException(
                 "Cannot proceed: root handler not swappable as object provided isn't a handler"
             );
         }
 
-        /**
+        /*
          * Prevent circular references.
          *
          * A handler already in the current chain cannot
          * become the new root.
          */
         if ($this->hasHandler($newRootTaskHandler)) {
-            throw new RuntimeException(
-                "Cannot proceed: root handler not swappable as the handler provided is already in the chain"
+            throw new \RuntimeException(
+                'Cannot proceed: root handler not swappable as the handler provided is already in the chain'
             );
         }
 
-
         $formerRootTaskHandler = $this->rootTaskHandler;
 
-        /**
+        /*
          * Prepend the new handler.
          *
          * NewRoot -> FormerRoot -> ExistingChain
@@ -196,34 +182,26 @@ final class StorageQueryTaskHandlersManager {
             $formerRootTaskHandler
         );
 
-        /**
-         * Update the root reference.
-         */
+        // Update the root reference.
         $this->rootTaskHandler = $newRootTaskHandler;
     }
 
     /**
      * Determines whether a handler exists anywhere
      * in the current chain.
-     *
-     *
-     * @param StorageQueryTaskHandler $handler
-     * @return bool
      */
     private function hasHandler(
         StorageQueryTaskHandler $handler
     ): bool {
-
         $current = $this->rootTaskHandler;
 
         /**
          * Protect traversal against accidental circular
          * references introduced outside this manager.
          */
-        $visited = new SplObjectStorage();
+        $visited = new \SplObjectStorage();
 
-        while ($current !== null) {
-
+        while (null !== $current) {
             if ($current === $handler) {
                 return true;
             }
