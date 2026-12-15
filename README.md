@@ -60,7 +60,8 @@ final class CacheThroughService {
     return $builder->getModel()->newInstance([]);
   }
 
-  public function queryOperation (string $key, QueryBuilder $builder, int $timeInMinutes = 5): Collection {
+  /* @NOTE: Since Laravel 5.8, cache TTLs are in seconds (300 = 5 minutes). */
+  public function queryOperation (string $key, QueryBuilder $builder, int $ttlInSeconds = 300): Collection {
     $cacheData = NULL;
     
     /* @HINT: Combining the write-around & cache-through strategies for this cache */
@@ -68,7 +69,7 @@ final class CacheThroughService {
       $cacheData = Cache::get($key, $builder->getModel()->newCollection([]));
     } else {
       // @HINT: cache-through logic implemented here...
-      $cacheData = Cache::remember($key, $timeInMinutes, function() use ($builder) {
+      $cacheData = Cache::remember($key, $ttlInSeconds, function() use ($builder) {
         return $builder->get(['*']);
       });
     }
@@ -85,7 +86,7 @@ final class CacheThroughService {
         After clearing the cache using `$key` above, refetch from database
         and hydrate the cache using the same key.
       */
-      $this->queryOperation($key, $builder, 3);
+      $this->queryOperation($key, $builder, 180);
       return true;
     }
 
@@ -148,14 +149,14 @@ class PostController extends Controller
           : DB::raw('reads_count + 0')
     );
 
-    $post = $this->cacheThroughService->updateOperation($data, $builder);
+    $post = $this->cacheService->updateOperation($data, $builder);
     
     if (count($post->toArray()) > 0) {
       /* @HINT:
               
         Just like in Tanstack Query where immediately after 
         a mutation, `queryClient.invalidateQueries(...)` is called,
-        the `$this->cacheThroughService->invalidateCacheContentOperation(...)`
+        the `$this->cacheService->invalidateCacheContent(...)`
         does the same to clear the cache of any previous entry using
         the `md5(...)` hash of the `toRawSql()` as the query key.
       */ 
